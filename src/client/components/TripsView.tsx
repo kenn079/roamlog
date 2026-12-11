@@ -246,7 +246,7 @@ export function TripsView({
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6">
       {/* Left Sidebar: Trip Books List */}
       <div className="lg:col-span-4 space-y-3">
         <div className="flex items-center justify-between">
@@ -441,7 +441,7 @@ export function TripsView({
             <EmptyCamp message="尚未選擇或建立旅程。點擊左側「建立新旅程」，即可開始規劃每日行程並在旅途中即時打卡！" />
           </div>
         ) : (
-          <div className="panel p-5 space-y-5">
+          <div className="panel p-3.5 sm:p-5 space-y-4 sm:space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-4">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
@@ -478,9 +478,9 @@ export function TripsView({
                     onClick={() =>
                       onViewTripOnMap(activeTrip.id, computeTripRouteCoordinates(activeTrip))
                     }
-                    className="btn-soft px-3 py-2 text-xs"
+                    className="btn-soft px-3 py-2 text-xs whitespace-nowrap"
                   >
-                    <Route className="w-3.5 h-3.5 text-moss" />
+                    <Route className="w-3.5 h-3.5 text-moss shrink-0" />
                     在地圖檢視路線軌跡 ({computeTripRouteCoordinates(activeTrip).length} 點)
                   </button>
                 )}
@@ -489,9 +489,9 @@ export function TripsView({
                   <button
                     type="button"
                     onClick={() => onOpenLiveCheckIn(activeTrip.id, activeDay.id)}
-                    className="btn-primary px-3.5 py-2 text-xs self-start"
+                    className="btn-primary px-3.5 py-2 text-xs self-start whitespace-nowrap"
                   >
-                    <MapPin className="w-4 h-4" />
+                    <MapPin className="w-4 h-4 shrink-0" />
                     ＋新增即時踩點 (Day {activeDay.dayNumber})
                   </button>
                 )}

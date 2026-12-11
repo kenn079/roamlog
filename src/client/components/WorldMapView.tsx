@@ -944,7 +944,7 @@ export function WorldMapView({
 
   return (
     <div className="relative w-full flex-1 flex flex-col">
-      <div className="relative w-full h-[460px] sm:h-[500px] rounded-3xl overflow-hidden border border-line shadow-soft">
+      <div className="relative w-full h-[360px] sm:h-[480px] lg:h-[520px] rounded-2xl sm:rounded-3xl overflow-hidden border border-line shadow-soft">
         {!webglError && (
           <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
             <button
@@ -984,7 +984,7 @@ export function WorldMapView({
             style={{
               width: '100%',
               height: '100%',
-              minHeight: '460px',
+              minHeight: '360px',
               filter:
                 theme === 'dark'
                   ? 'sepia(0.32) saturate(0.85) brightness(0.95)'
@@ -1145,7 +1145,7 @@ export function WorldMapView({
             );
           })}
 
-          <div className="absolute bottom-3 left-3 bg-surface/90 backdrop-blur-sm border border-line rounded-full px-3.5 py-1.5 text-xs text-ink-soft">
+          <div className="absolute bottom-2.5 left-2.5 right-2.5 sm:right-auto sm:bottom-3 sm:left-3 bg-surface/90 backdrop-blur-sm border border-line rounded-full px-3 py-1 sm:px-3.5 sm:py-1.5 text-[11px] sm:text-xs text-ink-soft text-center sm:text-left">
             點擊地圖任意位置即可新增踩點回憶
           </div>
         </div>
@@ -1166,15 +1166,15 @@ export function WorldMapView({
           </div>
 
           {footprints.length > 0 && (
-            <div className="flex items-center gap-2 flex-wrap">
-              <div className="relative flex items-center">
+            <div className="flex items-center gap-2 w-full sm:w-auto">
+              <div className="relative flex items-center flex-1 sm:flex-none">
                 <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 pointer-events-none" />
                 <input
                   type="text"
                   value={gallerySearch}
                   onChange={(e) => setGallerySearch(e.target.value)}
                   placeholder="搜尋地標、城市、隨筆或旅伴..."
-                  className="field pl-8 pr-7 py-1.5 text-xs w-52 sm:w-60"
+                  className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-60"
                 />
                 {gallerySearch && (
                   <button
@@ -1188,8 +1188,8 @@ export function WorldMapView({
                 )}
               </div>
 
-              <div className="flex items-center gap-1.5 bg-surface-2 border border-line rounded-full px-3 py-1.5 text-xs">
-                <ArrowUpDown className="w-3.5 h-3.5 text-ink-soft" />
+              <div className="flex items-center gap-1 sm:gap-1.5 bg-surface-2 border border-line rounded-full px-2.5 sm:px-3 py-1.5 text-xs shrink-0">
+                <ArrowUpDown className="w-3.5 h-3.5 text-ink-soft shrink-0" />
                 <select
                   aria-label="排序足跡"
                   value={gallerySort}
@@ -1214,7 +1214,7 @@ export function WorldMapView({
             找不到符合「{gallerySearch}」的足跡回憶，試試其他關鍵字吧！
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-4">
             {displayedFootprints.map((fp) => {
               const deg = tiltFor(fp.id);
               const isConfirming = confirmDeleteFpId === fp.id;

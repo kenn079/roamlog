@@ -44,6 +44,7 @@ export function useTheme(): { theme: Theme; toggleTheme: () => void } {
   const [theme, setTheme] = useState<Theme>(() => {
     const initial = resolveInitialTheme();
     document.documentElement.dataset.theme = initial;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[initial]);
     return initial;
   });
 
