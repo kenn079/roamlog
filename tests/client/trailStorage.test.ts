@@ -4,6 +4,7 @@ import {
   loadTrails,
   deleteTrail,
   clearAllTrails,
+  syncTrailsWithRemote,
   exportSyncableTrailsSummary,
 } from '../../src/client/lib/trailStorage';
 import type { Trail } from '../../src/shared/types';
@@ -62,5 +63,12 @@ describe('trailStorage', () => {
     expect(syncableJson.length).toBeLessThanOrEqual(40000);
     expect(syncable[0].points.length).toBeLessThan(largePoints.length);
     expect(syncable[0].points.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('syncTrailsWithRemote prunes tombstoned trails including when remote becomes empty', async () => {
+    await saveTrails([mockTrail]);
+    await syncTrailsWithRemote([], new Set(['t-test-1']));
+    const afterPrune = await loadTrails();
+    expect(afterPrune).toHaveLength(0);
   });
 });

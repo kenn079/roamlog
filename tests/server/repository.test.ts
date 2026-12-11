@@ -161,4 +161,62 @@ describe('TravelRepository', () => {
     expect(repo.getTrip(trip.id)!.days[0].items).toHaveLength(0);
     expect(repo.listFootprints()).toHaveLength(0);
   });
+
+  it('coerces dangling foreign keys on importBackup without crashing and updates trip.updatedAt on item mutations', () => {
+    const trip = repo.createTrip({ title: 'Mutation Trip', dayCount: 1 });
+    const dayId = trip.days[0].id;
+    const stop1 = repo.addTripItem(dayId, { title: 'A' });
+    const stop2 = repo.addTripItem(dayId, { title: 'B' });
+    expect(repo.getTrip(trip.id)!.updatedAt).toBeTruthy();
+
+    repo.reorderTripItems(dayId, [stop2.id, stop1.id]);
+    expect(repo.getTrip(trip.id)!.days[0].items.map((i) => i.title)).toEqual(['B', 'A']);
+
+    expect(() =>
+      repo.importBackup({
+        version: 1,
+        exportedAt: '2026-12-04T00:00:00Z',
+        companions: [],
+        trips: [],
+        footprints: [
+          {
+            id: 'fp-orphan',
+            title: 'Orphan',
+            coordinates: { lat: 25, lng: 121 },
+            countryCode: 'TW',
+            countryName: 'Taiwan',
+            cityName: 'Taipei',
+            visitedAt: '2026-10-01',
+            photos: [],
+            note: '',
+            rating: 5,
+            weather: null,
+            companions: [],
+            tripId: 'non-existent-trip',
+            tripDayId: 'non-existent-day',
+            extensions: {},
+            createdAt: '2026-10-01T00:00:00Z',
+          },
+        ],
+        wishes: [
+          {
+            id: 'w-orphan',
+            title: 'Wish with missing footprint',
+            coordinates: { lat: 35, lng: 139 },
+            countryCode: 'JP',
+            countryName: 'Japan',
+            cityName: 'Tokyo',
+            category: 'food',
+            note: '',
+            fulfilledFootprintId: 'missing-fp-id',
+            extensions: {},
+            createdAt: '2026-10-01T00:00:00Z',
+          },
+        ],
+      })
+    ).not.toThrow();
+
+    expect(repo.listFootprints()[0].tripId).toBeNull();
+    expect(repo.listWishes(true)[0].fulfilledFootprintId).toBeNull();
+  });
 });

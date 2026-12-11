@@ -36,7 +36,14 @@ import { WishCardModal } from './components/WishCardModal';
 import { FirebaseSyncModal } from './components/FirebaseSyncModal';
 import { TimelineImportModal } from './components/TimelineImportModal';
 import { StampCabinetModal } from './components/StampCabinetModal';
-import { loadTrails, saveTrails, exportSyncableTrailsSummary } from './lib/trailStorage';
+import {
+  loadTrails,
+  saveTrails,
+  deleteTrail,
+  clearAllTrails,
+  syncTrailsWithRemote,
+  exportSyncableTrailsSummary,
+} from './lib/trailStorage';
 import {
   loginWithGoogle,
   logoutFirebase,
@@ -58,6 +65,8 @@ import type {
   BackupPayload,
   Companion,
   Coordinates,
+  CreateFootprintInput,
+  CreateWishInput,
   Footprint,
   FootprintFilter,
   FootprintStats,
@@ -79,7 +88,9 @@ export function App(): React.ReactElement {
   });
   const [companions, setCompanions] = useState<Companion[]>([]);
   const [footprints, setFootprints] = useState<Footprint[]>([]);
+  const [allFootprints, setAllFootprints] = useState<Footprint[]>([]);
   const [wishes, setWishes] = useState<Wish[]>([]);
+  const [allWishes, setAllWishes] = useState<Wish[]>([]);
   const [wishStats, setWishStats] = useState<{ totalCount: number; unfulfilledCount: number }>({
     totalCount: 0,
     unfulfilledCount: 0,
@@ -99,7 +110,13 @@ export function App(): React.ReactElement {
   const [timelineImportOpen, setTimelineImportOpen] = useState(false);
 
   useEffect(() => {
-    loadTrails().then(setTrails);
+    let cancelled = false;
+    loadTrails().then((t) => {
+      if (!cancelled) setTrails(t);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const [illuminationMode, setIlluminationMode] = useState<IlluminationMode>(() => {
@@ -170,19 +187,28 @@ export function App(): React.ReactElement {
 
   async function loadAll(currentFilter: FootprintFilter = filter) {
     try {
-      const [st, comps, fps, trs, ws, wst] = await Promise.all([
+      const hasActiveFilter = Boolean(
+        currentFilter.year ||
+          currentFilter.countryCode ||
+          currentFilter.companionId ||
+          currentFilter.tripId
+      );
+      const [st, comps, fps, lifetimeFps, trs, allWs, wst] = await Promise.all([
         api.getStats(),
         api.listCompanions(),
         api.listFootprints(currentFilter),
+        hasActiveFilter ? api.listFootprints() : Promise.resolve<Footprint[] | null>(null),
         api.listTrips(),
-        api.listWishes(),
+        api.listWishes(true),
         api.getWishStats(),
       ]);
       setStats(st);
       setCompanions(comps);
       setFootprints(fps);
+      setAllFootprints(lifetimeFps ?? fps);
       setTrips(trs);
-      setWishes(ws);
+      setAllWishes(allWs);
+      setWishes(allWs.filter((w) => !w.fulfilledFootprintId));
       setWishStats(wst);
 
       const nextFilter = { ...currentFilter };
@@ -245,11 +271,20 @@ export function App(): React.ReactElement {
 
         // Delete any tombstoned items that still exist in remote Firestore
         for (const delId of allDeleted) {
-          if (remote.footprints.some((f) => f.id === delId)) {
+          if ((remote.footprints || []).some((f) => f.id === delId)) {
             await deleteFromFirebase(uid, 'footprints', delId);
           }
-          if (remote.wishes.some((w) => w.id === delId)) {
+          if ((remote.wishes || []).some((w) => w.id === delId)) {
             await deleteFromFirebase(uid, 'wishes', delId);
+          }
+          if ((remote.trips || []).some((t) => t.id === delId)) {
+            await deleteFromFirebase(uid, 'trips', delId);
+          }
+          if ((remote.companions || []).some((c) => c.id === delId)) {
+            await deleteFromFirebase(uid, 'companions', delId);
+          }
+          if ((remote.trails || []).some((tr) => tr.id === delId)) {
+            await deleteFromFirebase(uid, 'trails', delId);
           }
         }
 
@@ -257,12 +292,12 @@ export function App(): React.ReactElement {
 
         if (localChanged) {
           await api.importBackup(merged);
-          if (merged.trails && merged.trails.length > 0) {
-            await saveTrails(merged.trails);
-            const updatedTrails = await loadTrails();
-            setTrails(updatedTrails);
-          }
+          const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
+          setTrails(updatedTrails);
           await loadAll(filter);
+        } else if (storedTrails.some((t) => deletedSet.has(t.id))) {
+          const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
+          setTrails(updatedTrails);
         }
 
         if (remoteChanged || remote.footprints.length === 0) {
@@ -329,12 +364,12 @@ export function App(): React.ReactElement {
         const { merged, localChanged } = mergeBackupStores(localPayload, remote, deletedSet);
         if (localChanged) {
           await api.importBackup(merged);
-          if (merged.trails && merged.trails.length > 0) {
-            await saveTrails(merged.trails);
-            const updatedTrails = await loadTrails();
-            setTrails(updatedTrails);
-          }
+          const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
+          setTrails(updatedTrails);
           await loadAll(filter);
+        } else if (storedTrails.some((t) => deletedSet.has(t.id))) {
+          const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
+          setTrails(updatedTrails);
         }
         const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         setLastSyncTime(nowStr);
@@ -380,8 +415,78 @@ export function App(): React.ReactElement {
     }
   }
 
+  async function handleUpdateFootprint(id: string, patch: Partial<CreateFootprintInput>) {
+    if (patch.photos) {
+      const prevFp =
+        allFootprints.find((f) => f.id === id) ?? footprints.find((f) => f.id === id);
+      if (prevFp) {
+        const nextPhotoIds = new Set(patch.photos.map((p) => p.id));
+        for (const oldPhoto of prevFp.photos || []) {
+          if (!nextPhotoIds.has(oldPhoto.id)) {
+            recordLocalDeletedId(oldPhoto.id);
+          }
+        }
+      }
+    }
+    const updated = await api.updateFootprint(id, patch);
+    setSelectedFootprint(updated);
+    await loadAll(filter);
+    if (firebaseUser) {
+      await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
+      await runSync();
+    }
+    return updated;
+  }
+
+  async function handleUpdateWish(id: string, patch: Partial<CreateWishInput>) {
+    const updated = await api.updateWish(id, patch);
+    setSelectedWish(updated);
+    await loadAll(filter);
+    if (firebaseUser) {
+      await runSync();
+    }
+    return updated;
+  }
+
+  async function handleDeleteTrail(trailId: string) {
+    recordLocalDeletedId(trailId);
+    await deleteTrail(trailId);
+    const updated = await loadTrails();
+    setTrails(updated);
+    if (firebaseUser) {
+      await deleteFromFirebase(firebaseUser.uid, 'trails', trailId);
+      await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
+      await runSync();
+    }
+  }
+
+  async function handleClearAllTrails() {
+    for (const t of trails) {
+      recordLocalDeletedId(t.id);
+    }
+    const prevTrails = [...trails];
+    await clearAllTrails();
+    setTrails([]);
+    if (firebaseUser) {
+      for (const t of prevTrails) {
+        await deleteFromFirebase(firebaseUser.uid, 'trails', t.id);
+      }
+      await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
+      await runSync();
+    }
+  }
+
   async function handleDeleteFootprint(id: string) {
     recordLocalDeletedId(id);
+    for (const t of trips) {
+      for (const d of t.days || []) {
+        for (const item of d.items || []) {
+          if (item.footprintId === id) {
+            recordLocalDeletedId(item.id);
+          }
+        }
+      }
+    }
     await api.deleteFootprint(id);
     setSelectedFootprint(null);
     await loadAll(filter);
@@ -399,6 +504,42 @@ export function App(): React.ReactElement {
     await loadAll(filter);
     if (firebaseUser) {
       await deleteFromFirebase(firebaseUser.uid, 'wishes', id);
+      await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
+      await runSync();
+    }
+  }
+
+  async function handleDeleteTrip(tripId: string) {
+    const targetTrip = trips.find((t) => t.id === tripId);
+    recordLocalDeletedId(tripId);
+    if (targetTrip) {
+      for (const d of targetTrip.days || []) {
+        recordLocalDeletedId(d.id);
+        for (const item of d.items || []) {
+          recordLocalDeletedId(item.id);
+        }
+      }
+    }
+    await api.deleteTrip(tripId);
+    await loadAll(filter);
+    if (firebaseUser) {
+      await deleteFromFirebase(firebaseUser.uid, 'trips', tripId);
+      await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
+      await runSync();
+    }
+  }
+
+  async function handleDeleteTripItem(itemId: string, linkedFootprintId?: string | null) {
+    recordLocalDeletedId(itemId);
+    if (linkedFootprintId) {
+      recordLocalDeletedId(linkedFootprintId);
+    }
+    await api.deleteTripItem(itemId);
+    await loadAll(filter);
+    if (firebaseUser) {
+      if (linkedFootprintId) {
+        await deleteFromFirebase(firebaseUser.uid, 'footprints', linkedFootprintId);
+      }
       await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
       await runSync();
     }
@@ -429,17 +570,22 @@ export function App(): React.ReactElement {
 
   async function handleImportBackup(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const text = await file.text();
-    const payload = JSON.parse(text) as BackupPayload;
-    await api.importBackup(payload);
-    if (payload.trails && payload.trails.length > 0) {
-      await saveTrails(payload.trails);
-      const updatedTrails = await loadTrails();
-      setTrails(updatedTrails);
+    try {
+      const text = await file.text();
+      const payload = JSON.parse(text) as BackupPayload;
+      await api.importBackup(payload);
+      if (payload.trails && payload.trails.length > 0) {
+        await saveTrails(payload.trails);
+        const updatedTrails = await loadTrails();
+        setTrails(updatedTrails);
+      }
+      await loadAll(filter);
+      if (firebaseUser) runSync();
+    } catch (err: any) {
+      setSyncErrorMessage(err?.message || '備份檔案格式無效，還原失敗');
     }
-    loadAll(filter);
-    if (firebaseUser) runSync();
   }
 
   const tabClass = (active: boolean) =>
@@ -825,8 +971,19 @@ export function App(): React.ReactElement {
             <div className="flex-1 flex flex-col">
               <WorldMapView
                 footprints={footprints}
+                fogFootprints={allFootprints}
                 wishes={showWishes ? wishes : []}
-                visitedCountryCodes={stats.visitedCountryCodes}
+                visitedCountryCodes={
+                  filter.year || filter.countryCode || filter.companionId || filter.tripId
+                    ? Array.from(
+                        new Set(
+                          footprints
+                            .map((fp) => fp.countryCode?.trim().toUpperCase())
+                            .filter(Boolean)
+                        )
+                      )
+                    : stats.visitedCountryCodes
+                }
                 routeCoordinates={routeCoordinates}
                 theme={theme}
                 trails={trails}
@@ -848,7 +1005,12 @@ export function App(): React.ReactElement {
           <TripsView
             trips={trips}
             companions={companions}
-            onRefresh={() => loadAll(filter)}
+            onRefresh={async () => {
+              await loadAll(filter);
+              if (firebaseUser) runSync();
+            }}
+            onDeleteTrip={handleDeleteTrip}
+            onDeleteTripItem={handleDeleteTripItem}
             onSelectFootprint={handleSelectFootprint}
             onOpenLiveCheckIn={(tripId, tripDayId) => {
               setFulfillingWish(null);
@@ -872,6 +1034,7 @@ export function App(): React.ReactElement {
           onClose={() => setSelectedWish(null)}
           onDelete={handleDeleteWish}
           onFulfill={handleStartFulfillWish}
+          onUpdate={handleUpdateWish}
         />
       )}
 
@@ -888,8 +1051,10 @@ export function App(): React.ReactElement {
       {selectedFootprint && (
         <PolaroidModal
           footprint={selectedFootprint}
+          companions={companions}
           onClose={() => setSelectedFootprint(null)}
           onDelete={handleDeleteFootprint}
+          onUpdate={handleUpdateFootprint}
         />
       )}
 
@@ -931,17 +1096,23 @@ export function App(): React.ReactElement {
       <TimelineImportModal
         isOpen={timelineImportOpen}
         onClose={() => setTimelineImportOpen(false)}
+        trails={trails}
+        onDeleteTrail={handleDeleteTrail}
+        onClearTrails={handleClearAllTrails}
         onImportSuccess={() => {
-          loadTrails().then(setTrails);
+          loadTrails().then((t) => {
+            setTrails(t);
+            if (firebaseUser) runSync();
+          });
         }}
       />
 
       <StampCabinetModal
         isOpen={stampCabinetOpen}
         onClose={() => setStampCabinetOpen(false)}
-        footprints={footprints}
+        footprints={allFootprints}
         trails={trails}
-        wishes={wishes}
+        wishes={allWishes}
       />
 
       {firebaseSyncModalOpen && (

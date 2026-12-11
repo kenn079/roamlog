@@ -79,4 +79,39 @@ describe('Fog & Timeline App Integration', () => {
     fireEvent.click(fogToggleBtn);
     expect(fogToggleBtn).toHaveAttribute('data-active', 'false');
   });
+
+  it('auto-focuses map bounds when routeCoordinates are provided to WorldMapView', async () => {
+    const maplibregl = (await import('maplibre-gl')).default as any;
+    const { WorldMapView } = await import('../../src/client/components/WorldMapView');
+
+    const { rerender } = render(
+      <WorldMapView
+        footprints={[]}
+        visitedCountryCodes={[]}
+        routeCoordinates={[]}
+        onSelectFootprint={() => {}}
+      />
+    );
+
+    await waitFor(() => {
+      expect(maplibregl.Map).toHaveBeenCalled();
+    });
+    const mapInstance = maplibregl.Map.mock.results[maplibregl.Map.mock.results.length - 1].value;
+
+    rerender(
+      <WorldMapView
+        footprints={[]}
+        visitedCountryCodes={[]}
+        routeCoordinates={[
+          { lat: 25.0339, lng: 121.5645 },
+          { lat: 22.9997, lng: 120.227 },
+        ]}
+        onSelectFootprint={() => {}}
+      />
+    );
+
+    await waitFor(() => {
+      expect(mapInstance.fitBounds).toHaveBeenCalled();
+    });
+  });
 });

@@ -88,7 +88,9 @@ export function extractFlightArcsFromFootprints(footprints: Footprint[]): Flight
   if (!footprints || footprints.length < 2) return [];
 
   // Sort chronological
-  const sorted = [...footprints].sort((a, b) => (a.visitedAt > b.visitedAt ? 1 : -1));
+  const sorted = [...footprints].sort((a, b) =>
+    (a.visitedAt || '').localeCompare(b.visitedAt || '')
+  );
   const arcs: FlightArc[] = [];
 
   for (let i = 0; i < sorted.length - 1; i++) {

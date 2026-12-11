@@ -376,7 +376,9 @@ export function evaluateBadges(
   }
 
   // Fulfilled wishes
-  const fulfilledWishCount = wishes.filter((w) => w.fulfilled).length;
+  const fulfilledWishCount = wishes.filter((w) =>
+    Boolean(w.fulfilledFootprintId || (w as { fulfilled?: boolean }).fulfilled)
+  ).length;
 
   // ── Construct UserBadge evaluations ──
 

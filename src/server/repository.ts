@@ -34,7 +34,17 @@ export class TravelRepository {
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec('PRAGMA foreign_keys = ON;');
+    if (dbPath !== ':memory:') {
+      this.db.exec('PRAGMA journal_mode = WAL;');
+    }
     this.initSchema();
+  }
+
+  private ensureColumn(table: string, column: string, definition: string): void {
+    const cols = this.db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === column)) {
+      this.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+    }
   }
 
   private initSchema(): void {
@@ -124,7 +134,18 @@ export class TravelRepository {
         extensions TEXT NOT NULL DEFAULT '{}',
         created_at TEXT NOT NULL
       );
+
+      CREATE INDEX IF NOT EXISTS idx_footprints_visited_at ON footprints(visited_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_footprints_country_code ON footprints(country_code);
+      CREATE INDEX IF NOT EXISTS idx_footprints_trip_id ON footprints(trip_id);
+      CREATE INDEX IF NOT EXISTS idx_trip_items_day_sort ON trip_items(trip_day_id, sort_order);
+      CREATE INDEX IF NOT EXISTS idx_wishes_fulfilled ON wishes(fulfilled_footprint_id);
     `);
+
+    this.ensureColumn('companions', 'updated_at', 'TEXT');
+    this.ensureColumn('trips', 'updated_at', 'TEXT');
+    this.ensureColumn('footprints', 'updated_at', 'TEXT');
+    this.ensureColumn('wishes', 'updated_at', 'TEXT');
   }
 
   createCompanion(name: string, avatarColor: string = '#f59e0b'): Companion {
@@ -137,13 +158,20 @@ export class TravelRepository {
 
   listCompanions(): Companion[] {
     const rows = this.db
-      .prepare('SELECT id, name, avatar_color FROM companions ORDER BY name ASC')
-      .all() as Array<{ id: string; name: string; avatar_color: string | null }>;
+      .prepare('SELECT id, name, avatar_color, updated_at FROM companions ORDER BY name ASC')
+      .all() as Array<{ id: string; name: string; avatar_color: string | null; updated_at: string | null }>;
     return rows.map((r) => ({
       id: r.id,
       name: r.name,
       avatarColor: r.avatar_color ?? undefined,
+      updatedAt: r.updated_at ?? undefined,
     }));
+  }
+
+  private touchTrip(tripId: string): void {
+    this.db
+      .prepare('UPDATE trips SET updated_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), tripId);
   }
 
   private getCompanionsForFootprint(footprintId: string): Companion[] {
@@ -199,6 +227,7 @@ export class TravelRepository {
       tripDayId: row.trip_day_id ? String(row.trip_day_id) : null,
       extensions: JSON.parse(String(row.extensions || '{}')) as Record<string, unknown>,
       createdAt: String(row.created_at),
+      updatedAt: row.updated_at ? String(row.updated_at) : undefined,
     };
   }
 
@@ -215,6 +244,7 @@ export class TravelRepository {
       fulfilledFootprintId: row.fulfilled_footprint_id ? String(row.fulfilled_footprint_id) : null,
       extensions: JSON.parse(String(row.extensions || '{}')) as Record<string, unknown>,
       createdAt: String(row.created_at),
+      updatedAt: row.updated_at ? String(row.updated_at) : undefined,
     };
   }
 
@@ -305,13 +335,14 @@ export class TravelRepository {
     const updatedTripId = patch.tripId !== undefined ? patch.tripId : existing.tripId;
     const updatedTripDayId = patch.tripDayId !== undefined ? patch.tripDayId : existing.tripDayId;
     const updatedExtensions = JSON.stringify(patch.extensions ?? existing.extensions);
+    const updatedAt = new Date().toISOString();
 
     this.db
       .prepare(
         `UPDATE footprints
          SET title = ?, lat = ?, lng = ?, country_code = ?, country_name = ?, city_name = ?,
              visited_at = ?, photos = ?, note = ?, rating = ?, weather = ?,
-             trip_id = ?, trip_day_id = ?, extensions = ?
+             trip_id = ?, trip_day_id = ?, extensions = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -329,6 +360,7 @@ export class TravelRepository {
         updatedTripId,
         updatedTripDayId,
         updatedExtensions,
+        updatedAt,
         id
       );
 
@@ -346,21 +378,35 @@ export class TravelRepository {
   }
 
   deleteFootprint(id: string): boolean {
+    const now = new Date().toISOString();
+    const linkedTripRows = this.db
+      .prepare('SELECT DISTINCT trip_id FROM trip_items WHERE footprint_id = ?')
+      .all(id) as Array<{ trip_id: string }>;
     this.db.prepare('DELETE FROM trip_items WHERE footprint_id = ?').run(id);
+    for (const r of linkedTripRows) {
+      this.touchTrip(r.trip_id);
+    }
+    this.db
+      .prepare('UPDATE wishes SET fulfilled_footprint_id = NULL, updated_at = ? WHERE fulfilled_footprint_id = ?')
+      .run(now, id);
     const res = this.db.prepare('DELETE FROM footprints WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
 
   deleteTripItem(itemId: string): boolean {
     const row = this.db
-      .prepare('SELECT footprint_id FROM trip_items WHERE id = ?')
-      .get(itemId) as { footprint_id: string | null } | undefined;
+      .prepare('SELECT trip_id, footprint_id FROM trip_items WHERE id = ?')
+      .get(itemId) as { trip_id: string; footprint_id: string | null } | undefined;
     if (!row) return false;
 
     const res = this.db.prepare('DELETE FROM trip_items WHERE id = ?').run(itemId);
     if (row.footprint_id) {
+      this.db
+        .prepare('UPDATE wishes SET fulfilled_footprint_id = NULL, updated_at = ? WHERE fulfilled_footprint_id = ?')
+        .run(new Date().toISOString(), row.footprint_id);
       this.db.prepare('DELETE FROM footprints WHERE id = ?').run(row.footprint_id);
     }
+    this.touchTrip(row.trip_id);
     return Number(res.changes) > 0;
   }
 
@@ -534,6 +580,7 @@ export class TravelRepository {
       days: this.getDaysForTrip(String(row.id)),
       extensions: JSON.parse(String(row.extensions || '{}')) as Record<string, unknown>,
       createdAt: String(row.created_at),
+      updatedAt: row.updated_at ? String(row.updated_at) : undefined,
     };
   }
 
@@ -560,10 +607,11 @@ export class TravelRepository {
     const existing = this.getTrip(id);
     if (!existing) return null;
 
+    const updatedAt = new Date().toISOString();
     this.db
       .prepare(
         `UPDATE trips
-         SET title = ?, cover_photo = ?, start_date = ?, end_date = ?, status = ?, summary_note = ?, extensions = ?
+         SET title = ?, cover_photo = ?, start_date = ?, end_date = ?, status = ?, summary_note = ?, extensions = ?, updated_at = ?
          WHERE id = ?`
       )
       .run(
@@ -574,6 +622,7 @@ export class TravelRepository {
         patch.status ?? existing.status,
         patch.summaryNote ?? existing.summaryNote,
         JSON.stringify(patch.extensions ?? existing.extensions),
+        updatedAt,
         id
       );
 
@@ -591,6 +640,9 @@ export class TravelRepository {
   }
 
   deleteTrip(id: string): boolean {
+    this.db
+      .prepare('UPDATE footprints SET trip_id = NULL, trip_day_id = NULL, updated_at = ? WHERE trip_id = ?')
+      .run(new Date().toISOString(), id);
     const res = this.db.prepare('DELETE FROM trips WHERE id = ?').run(id);
     return Number(res.changes) > 0;
   }
@@ -611,6 +663,7 @@ export class TravelRepository {
     this.db
       .prepare('INSERT INTO trip_days (id, trip_id, day_number, date, title) VALUES (?, ?, ?, ?, ?)')
       .run(id, tripId, dayNumber, input.date ?? null, title);
+    this.touchTrip(tripId);
 
     return {
       id,
@@ -672,16 +725,23 @@ export class TravelRepository {
       string,
       unknown
     >;
+    this.touchTrip(dayRow.trip_id);
     return this.mapTripItemRow(row);
   }
 
   reorderTripItems(tripDayId: string, orderedItemIds: string[]): TripItem[] {
+    const dayRow = this.db
+      .prepare('SELECT trip_id FROM trip_days WHERE id = ?')
+      .get(tripDayId) as { trip_id: string } | undefined;
     const updateStmt = this.db.prepare(
       'UPDATE trip_items SET sort_order = ? WHERE id = ? AND trip_day_id = ?'
     );
     orderedItemIds.forEach((itemId, index) => {
       updateStmt.run(index + 1, itemId, tripDayId);
     });
+    if (dayRow) {
+      this.touchTrip(dayRow.trip_id);
+    }
 
     const rows = this.db
       .prepare('SELECT * FROM trip_items WHERE trip_day_id = ? ORDER BY sort_order ASC')
@@ -723,6 +783,7 @@ export class TravelRepository {
         visitInput.coordinates.lng,
         tripItemId
       );
+    this.touchTrip(tripId);
 
     const updatedItemRow = this.db
       .prepare('SELECT * FROM trip_items WHERE id = ?')
@@ -824,14 +885,15 @@ export class TravelRepository {
         ? JSON.stringify(patch.extensions)
         : JSON.stringify(current.extensions);
 
+    const updatedAt = new Date().toISOString();
     this.db
       .prepare(`
         UPDATE wishes
         SET title = ?, lat = ?, lng = ?, country_code = ?, country_name = ?,
-            city_name = ?, category = ?, note = ?, extensions = ?
+            city_name = ?, category = ?, note = ?, extensions = ?, updated_at = ?
         WHERE id = ?
       `)
-      .run(title, lat, lng, countryCode, countryName, cityName, category, note, extensionsJson, id);
+      .run(title, lat, lng, countryCode, countryName, cityName, category, note, extensionsJson, updatedAt, id);
 
     return this.getWish(id);
   }
@@ -843,8 +905,8 @@ export class TravelRepository {
 
   fulfillWish(wishId: string, footprintId: string): Wish | null {
     const res = this.db
-      .prepare('UPDATE wishes SET fulfilled_footprint_id = ? WHERE id = ?')
-      .run(footprintId, wishId);
+      .prepare('UPDATE wishes SET fulfilled_footprint_id = ?, updated_at = ? WHERE id = ?')
+      .run(footprintId, new Date().toISOString(), wishId);
     if (res.changes === 0) return null;
     return this.getWish(wishId);
   }
@@ -888,15 +950,17 @@ export class TravelRepository {
       `);
 
       const insertCompanion = this.db.prepare(
-        'INSERT INTO companions (id, name, avatar_color) VALUES (?, ?, ?)'
+        'INSERT INTO companions (id, name, avatar_color, updated_at) VALUES (?, ?, ?, ?)'
       );
+      const validCompanionIds = new Set<string>();
       for (const c of payload.companions ?? []) {
-        insertCompanion.run(c.id, c.name, c.avatarColor ?? null);
+        insertCompanion.run(c.id, c.name, c.avatarColor ?? null, c.updatedAt ?? null);
+        validCompanionIds.add(c.id);
       }
 
       const insertTrip = this.db.prepare(
-        `INSERT INTO trips (id, title, cover_photo, start_date, end_date, status, summary_note, extensions, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO trips (id, title, cover_photo, start_date, end_date, status, summary_note, extensions, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const insertTripComp = this.db.prepare(
         'INSERT OR IGNORE INTO trip_companions (trip_id, companion_id) VALUES (?, ?)'
@@ -904,6 +968,9 @@ export class TravelRepository {
       const insertTripDay = this.db.prepare(
         'INSERT INTO trip_days (id, trip_id, day_number, date, title) VALUES (?, ?, ?, ?, ?)'
       );
+
+      const validTripIds = new Set<string>();
+      const validTripDayIds = new Set<string>();
 
       for (const t of payload.trips ?? []) {
         insertTrip.run(
@@ -915,13 +982,18 @@ export class TravelRepository {
           t.status,
           t.summaryNote ?? '',
           JSON.stringify(t.extensions ?? {}),
-          t.createdAt
+          t.createdAt,
+          t.updatedAt ?? null
         );
+        validTripIds.add(t.id);
         for (const c of t.companions ?? []) {
-          insertTripComp.run(t.id, c.id);
+          if (validCompanionIds.has(c.id)) {
+            insertTripComp.run(t.id, c.id);
+          }
         }
         for (const d of t.days ?? []) {
           insertTripDay.run(d.id, t.id, d.dayNumber, d.date ?? null, d.title ?? '');
+          validTripDayIds.add(d.id);
         }
       }
 
@@ -929,14 +1001,19 @@ export class TravelRepository {
         `INSERT INTO footprints (
           id, title, lat, lng, country_code, country_name, city_name,
           visited_at, photos, note, rating, weather, trip_id, trip_day_id,
-          extensions, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          extensions, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
       const insertFpComp = this.db.prepare(
         'INSERT OR IGNORE INTO footprint_companions (footprint_id, companion_id) VALUES (?, ?)'
       );
 
+      const validFootprintIds = new Set<string>();
+
       for (const f of payload.footprints ?? []) {
+        const safeTripId = f.tripId && validTripIds.has(f.tripId) ? f.tripId : null;
+        const safeTripDayId =
+          f.tripDayId && validTripDayIds.has(f.tripDayId) ? f.tripDayId : null;
         insertFootprint.run(
           f.id,
           f.title,
@@ -950,13 +1027,17 @@ export class TravelRepository {
           f.note ?? '',
           f.rating ?? null,
           f.weather ? JSON.stringify(f.weather) : null,
-          f.tripId ?? null,
-          f.tripDayId ?? null,
+          safeTripId,
+          safeTripDayId,
           JSON.stringify(f.extensions ?? {}),
-          f.createdAt
+          f.createdAt,
+          f.updatedAt ?? null
         );
+        validFootprintIds.add(f.id);
         for (const c of f.companions ?? []) {
-          insertFpComp.run(f.id, c.id);
+          if (validCompanionIds.has(c.id)) {
+            insertFpComp.run(f.id, c.id);
+          }
         }
       }
 
@@ -969,6 +1050,10 @@ export class TravelRepository {
       for (const t of payload.trips ?? []) {
         for (const d of t.days ?? []) {
           for (const item of d.items ?? []) {
+            const safeFpId =
+              item.footprintId && validFootprintIds.has(item.footprintId)
+                ? item.footprintId
+                : null;
             insertTripItem.run(
               item.id,
               t.id,
@@ -979,7 +1064,7 @@ export class TravelRepository {
               item.sortOrder,
               item.plannedTime ?? null,
               item.note ?? null,
-              item.footprintId ?? null,
+              safeFpId,
               JSON.stringify(item.extensions ?? {})
             );
           }
@@ -989,11 +1074,15 @@ export class TravelRepository {
       const insertWish = this.db.prepare(
         `INSERT INTO wishes (
           id, title, lat, lng, country_code, country_name, city_name,
-          category, note, fulfilled_footprint_id, extensions, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          category, note, fulfilled_footprint_id, extensions, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       );
 
       for (const w of payload.wishes ?? []) {
+        const safeFulfilledFpId =
+          w.fulfilledFootprintId && validFootprintIds.has(w.fulfilledFootprintId)
+            ? w.fulfilledFootprintId
+            : null;
         insertWish.run(
           w.id,
           w.title,
@@ -1004,9 +1093,10 @@ export class TravelRepository {
           w.cityName ?? '',
           w.category ?? 'other',
           w.note ?? '',
-          w.fulfilledFootprintId ?? null,
+          safeFulfilledFpId,
           JSON.stringify(w.extensions ?? {}),
-          w.createdAt
+          w.createdAt,
+          w.updatedAt ?? null
         );
       }
 

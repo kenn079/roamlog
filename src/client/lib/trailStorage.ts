@@ -156,6 +156,31 @@ export async function clearAllTrails(): Promise<void> {
 }
 
 /**
+ * Reconcile local stored trails against merged remote trails and tombstoned deleted IDs.
+ * Prunes any tombstoned trail IDs while preserving full-resolution local points for surviving trails.
+ */
+export async function syncTrailsWithRemote(
+  remoteTrails: Trail[],
+  deletedIds?: Iterable<string>
+): Promise<Trail[]> {
+  const deletedSet = new Set(deletedIds ?? []);
+  const current = await loadTrails();
+
+  for (const existing of current) {
+    if (deletedSet.has(existing.id)) {
+      await deleteTrail(existing.id);
+    }
+  }
+
+  const survivingRemote = (remoteTrails || []).filter((t) => !deletedSet.has(t.id));
+  if (survivingRemote.length > 0) {
+    await saveTrails(survivingRemote);
+  }
+
+  return loadTrails();
+}
+
+/**
  * Prepare a sync-safe summary of trails that fits within Firestore 1MB / LocalStorage 5MB limits.
  * Downsamples point density if the serialized JSON exceeds maxBytes.
  */

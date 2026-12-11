@@ -4,18 +4,36 @@ import {
   Calendar,
   MapPin,
   CheckCircle2,
-  Circle,
   Users,
   Trash2,
   ChevronRight,
+  ChevronUp,
+  ChevronDown,
+  Pencil,
+  Check,
+  X,
   Tent,
   Route,
   Navigation,
-  GripVertical,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { EmptyCamp } from './CampDecor';
-import type { Companion, Coordinates, Footprint, Trip, TripItem } from '../../shared/types';
+import type { Companion, Coordinates, Footprint, Trip, TripItem, TripStatus } from '../../shared/types';
+
+const TRIP_STATUS_META: Record<TripStatus, { label: string; className: string }> = {
+  planning: {
+    label: '規劃中',
+    className: 'bg-amber-500/15 text-accent border-accent/30',
+  },
+  active: {
+    label: '旅途中',
+    className: 'bg-moss/15 text-moss border-moss/30',
+  },
+  completed: {
+    label: '已完成',
+    className: 'bg-surface-2 text-ink-soft border-line',
+  },
+};
 
 export interface TripsViewProps {
   trips: Trip[];
@@ -24,6 +42,8 @@ export interface TripsViewProps {
   onSelectFootprint: (fp: Footprint) => void;
   onOpenLiveCheckIn?: (tripId: string, tripDayId: string) => void;
   onViewTripOnMap?: (tripId: string, routeCoordinates: Coordinates[]) => void;
+  onDeleteTrip?: (tripId: string) => Promise<void> | void;
+  onDeleteTripItem?: (itemId: string, linkedFootprintId?: string | null) => Promise<void> | void;
 }
 
 export function computeTripRouteCoordinates(trip: Trip): Coordinates[] {
@@ -39,7 +59,7 @@ export function computeTripRouteCoordinates(trip: Trip): Coordinates[] {
   return coords;
 }
 
-function formatDaySquircle(tripStartDate?: string, dayDate?: string, dayNumber = 1) {
+function formatDaySquircle(tripStartDate?: string | null, dayDate?: string | null, dayNumber = 1) {
   let targetDate: Date | null = null;
   if (dayDate) {
     targetDate = new Date(dayDate);
@@ -73,6 +93,8 @@ export function TripsView({
   onSelectFootprint,
   onOpenLiveCheckIn,
   onViewTripOnMap,
+  onDeleteTrip,
+  onDeleteTripItem,
 }: TripsViewProps): React.ReactElement {
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [selectedDayId, setSelectedDayId] = useState<string | null>(null);
@@ -86,9 +108,49 @@ export function TripsView({
   const [newStopTime, setNewStopTime] = useState('');
   const [newStopNote, setNewStopNote] = useState('');
 
+  const [editingTrip, setEditingTrip] = useState(false);
+  const [editTripTitle, setEditTripTitle] = useState('');
+  const [editTripStartDate, setEditTripStartDate] = useState('');
+  const [editTripStatus, setEditTripStatus] = useState<TripStatus>('active');
+  const [editTripSummary, setEditTripSummary] = useState('');
+  const [confirmDeleteTripId, setConfirmDeleteTripId] = useState<string | null>(null);
+  const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
+
   const activeTrip = trips.find((t) => t.id === selectedTripId) ?? null;
   const activeDay =
     activeTrip?.days.find((d) => d.id === selectedDayId) ?? activeTrip?.days[0] ?? null;
+
+  function openEditTripForm(trip: Trip) {
+    setEditTripTitle(trip.title);
+    setEditTripStartDate(trip.startDate ?? '');
+    setEditTripStatus(trip.status);
+    setEditTripSummary(trip.summaryNote ?? '');
+    setEditingTrip(true);
+  }
+
+  async function handleSaveTripEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeTrip || !editTripTitle.trim()) return;
+    await api.updateTrip(activeTrip.id, {
+      title: editTripTitle.trim(),
+      startDate: editTripStartDate || null,
+      status: editTripStatus,
+      summaryNote: editTripSummary,
+    });
+    setEditingTrip(false);
+    onRefresh();
+  }
+
+  async function handleMoveStop(index: number, direction: -1 | 1) {
+    if (!activeDay) return;
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= activeDay.items.length) return;
+    const orderedIds = activeDay.items.map((it) => it.id);
+    const [moved] = orderedIds.splice(index, 1);
+    orderedIds.splice(targetIndex, 0, moved);
+    await api.reorderTripItems(activeDay.id, orderedIds);
+    onRefresh();
+  }
 
   async function handleCreateTrip(e: React.FormEvent) {
     e.preventDefault();
@@ -163,16 +225,24 @@ export function TripsView({
   }
 
   async function handleDeleteTrip(tripId: string) {
-    await api.deleteTrip(tripId);
+    if (onDeleteTrip) {
+      await onDeleteTrip(tripId);
+    } else {
+      await api.deleteTrip(tripId);
+      onRefresh();
+    }
     if (selectedTripId === tripId) {
       setSelectedTripId(null);
     }
-    onRefresh();
   }
 
-  async function handleDeleteTripItem(itemId: string) {
-    await api.deleteTripItem(itemId);
-    onRefresh();
+  async function handleDeleteTripItem(item: TripItem) {
+    if (onDeleteTripItem) {
+      await onDeleteTripItem(item.id, item.footprintId);
+    } else {
+      await api.deleteTripItem(item.id);
+      onRefresh();
+    }
   }
 
   return (
@@ -287,6 +357,7 @@ export function TripsView({
                 onClick={() => {
                   setSelectedTripId(trip.id);
                   setSelectedDayId(trip.days[0]?.id ?? null);
+                  setEditingTrip(false);
                 }}
                 className={`p-4 rounded-2xl border transition cursor-pointer flex items-center justify-between ${
                   isSelected
@@ -318,17 +389,43 @@ export function TripsView({
                 </div>
 
                 <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    aria-label="刪除旅程"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleDeleteTrip(trip.id);
-                    }}
-                    className="p-1.5 rounded-full text-ink-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
+                  {confirmDeleteTripId === trip.id ? (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1 bg-danger/10 border border-danger/30 rounded-full px-1.5 py-0.5"
+                    >
+                      <button
+                        type="button"
+                        aria-label={`確認刪除旅程 ${trip.title}`}
+                        onClick={() => {
+                          setConfirmDeleteTripId(null);
+                          handleDeleteTrip(trip.id);
+                        }}
+                        className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white cursor-pointer"
+                      >
+                        確認
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteTripId(null)}
+                        className="px-1.5 py-0.5 text-[11px] text-ink-soft hover:text-ink cursor-pointer"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      aria-label="刪除旅程"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteTripId(trip.id);
+                      }}
+                      className="p-1.5 rounded-full text-ink-faint hover:text-danger hover:bg-danger/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  )}
                   <ChevronRight className="w-4 h-4 text-ink-faint" />
                 </div>
               </div>
@@ -346,10 +443,31 @@ export function TripsView({
         ) : (
           <div className="panel p-5 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-line pb-4">
-              <div>
-                <h3 className="font-display text-lg font-bold text-ink">{activeTrip.title}</h3>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-display text-lg font-bold text-ink">{activeTrip.title}</h3>
+                  <span
+                    className={`text-[11px] px-2.5 py-0.5 rounded-full border font-semibold ${
+                      (TRIP_STATUS_META[activeTrip.status] || TRIP_STATUS_META.active).className
+                    }`}
+                  >
+                    {(TRIP_STATUS_META[activeTrip.status] || TRIP_STATUS_META.active).label}
+                  </span>
+                  {!editingTrip && (
+                    <button
+                      type="button"
+                      aria-label="編輯旅程資訊"
+                      onClick={() => openEditTripForm(activeTrip)}
+                      className="p-1.5 rounded-full text-ink-faint hover:text-accent hover:bg-surface-2 transition cursor-pointer"
+                      title="編輯旅程資訊"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
                 <p className="text-xs text-ink-soft mt-0.5">
-                  在行程中打卡的任何景點，都會自動同步點亮頂層的「世界總足跡庫」
+                  {activeTrip.summaryNote ||
+                    '在行程中打卡的任何景點，都會自動同步點亮頂層的「世界總足跡庫」'}
                 </p>
               </div>
 
@@ -379,6 +497,85 @@ export function TripsView({
                 )}
               </div>
             </div>
+
+            {editingTrip && (
+              <form
+                onSubmit={handleSaveTripEdit}
+                className="bg-surface-2/70 border border-line rounded-2xl p-4 space-y-3 text-xs"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-ink-soft mb-1">
+                      旅程名稱
+                    </label>
+                    <input
+                      type="text"
+                      aria-label="編輯旅程名稱"
+                      required
+                      value={editTripTitle}
+                      onChange={(e) => setEditTripTitle(e.target.value)}
+                      className="field w-full px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-ink-soft mb-1">
+                      出發日期
+                    </label>
+                    <input
+                      type="date"
+                      aria-label="編輯出發日期"
+                      value={editTripStartDate}
+                      onChange={(e) => setEditTripStartDate(e.target.value)}
+                      className="field w-full px-3 py-1.5 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-ink-soft mb-1">
+                      旅程狀態
+                    </label>
+                    <select
+                      aria-label="編輯旅程狀態"
+                      value={editTripStatus}
+                      onChange={(e) => setEditTripStatus(e.target.value as TripStatus)}
+                      className="field w-full px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    >
+                      <option value="planning">規劃中</option>
+                      <option value="active">旅途中</option>
+                      <option value="completed">已完成</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] font-semibold text-ink-soft mb-1">
+                    旅程總結／隨筆
+                  </label>
+                  <input
+                    type="text"
+                    aria-label="編輯旅程總結"
+                    value={editTripSummary}
+                    onChange={(e) => setEditTripSummary(e.target.value)}
+                    placeholder="寫下一句這趟旅行的主題或心得..."
+                    className="field w-full px-3 py-1.5 text-xs"
+                  />
+                </div>
+
+                <div className="flex items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingTrip(false)}
+                    className="btn-soft px-3 py-1.5 text-xs"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    取消
+                  </button>
+                  <button type="submit" className="btn-primary px-3.5 py-1.5 text-xs">
+                    <Check className="w-3.5 h-3.5" />
+                    <span>儲存旅程</span>
+                  </button>
+                </div>
+              </form>
+            )}
 
             {/* Day Date Squircle Carousel - from Reference UI */}
             <div className="flex items-center gap-2.5 overflow-x-auto pb-2 pt-1 scrollbar-none">
@@ -449,7 +646,7 @@ export function TripsView({
                   </div>
                 ) : (
                   <div className="space-y-3 relative before:absolute before:left-3.5 before:top-3 before:bottom-3 before:w-0.5 before:border-l-2 before:border-dashed before:border-amber-300 dark:before:border-amber-700/60">
-                    {activeDay.items.map((item) => {
+                    {activeDay.items.map((item, itemIdx) => {
                       const isVisited = Boolean(item.footprintId);
                       const coords = item.footprint?.coordinates ?? item.coordinates;
 
@@ -493,6 +690,31 @@ export function TripsView({
                           </div>
 
                           <div className="shrink-0 flex items-center gap-1.5 pt-2 sm:pt-0 border-t sm:border-t-0 border-line/60">
+                            {activeDay.items.length > 1 && (
+                              <div className="inline-flex items-center bg-surface-2 border border-line rounded-full p-0.5">
+                                <button
+                                  type="button"
+                                  aria-label={`上移 ${item.title}`}
+                                  disabled={itemIdx === 0}
+                                  onClick={() => handleMoveStop(itemIdx, -1)}
+                                  className="p-1 rounded-full text-ink-soft hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                  title="往上移動"
+                                >
+                                  <ChevronUp className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  aria-label={`下移 ${item.title}`}
+                                  disabled={itemIdx === activeDay.items.length - 1}
+                                  onClick={() => handleMoveStop(itemIdx, 1)}
+                                  className="p-1 rounded-full text-ink-soft hover:text-accent disabled:opacity-30 disabled:cursor-not-allowed cursor-pointer"
+                                  title="往下移動"
+                                >
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            )}
+
                             {coords && onViewTripOnMap && (
                               <button
                                 type="button"
@@ -523,15 +745,38 @@ export function TripsView({
                               </button>
                             )}
 
-                            <button
-                              type="button"
-                              aria-label={`刪除 ${item.title}`}
-                              title="刪除此行程踩點"
-                              onClick={() => handleDeleteTripItem(item.id)}
-                              className="p-1.5 rounded-full text-ink-faint hover:text-danger hover:bg-danger/10 transition cursor-pointer"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
+                            {confirmDeleteItemId === item.id ? (
+                              <div className="inline-flex items-center gap-1 bg-danger/10 border border-danger/30 rounded-full px-1.5 py-0.5">
+                                <button
+                                  type="button"
+                                  aria-label={`確認刪除 ${item.title}`}
+                                  onClick={() => {
+                                    setConfirmDeleteItemId(null);
+                                    handleDeleteTripItem(item);
+                                  }}
+                                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white cursor-pointer"
+                                >
+                                  確認刪除
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteItemId(null)}
+                                  className="px-1.5 py-0.5 text-[11px] text-ink-soft hover:text-ink cursor-pointer"
+                                >
+                                  取消
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-label={`刪除 ${item.title}`}
+                                title="刪除此行程踩點"
+                                onClick={() => setConfirmDeleteItemId(item.id)}
+                                className="p-1.5 rounded-full text-ink-faint hover:text-danger hover:bg-danger/10 transition cursor-pointer"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       );

@@ -3,7 +3,7 @@ import React from 'react';
 import { describe, it, expect, vi, beforeAll } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import type { Footprint } from '../../shared/types';
+import type { Footprint } from '../../src/shared/types';
 
 describe('Map Illumination Mode Switcher & Styling', () => {
   let WorldMapView: any;
@@ -23,8 +23,16 @@ describe('Map Illumination Mode Switcher & Styling', () => {
       visitedAt: '2026-05-20',
       coordinates: { lat: 23.47, lng: 120.957 },
       countryCode: 'TW',
+      countryName: '台灣',
       cityName: '南投',
       photos: [],
+      note: '',
+      rating: 5,
+      weather: null,
+      companions: [],
+      tripId: null,
+      tripDayId: null,
+      extensions: {},
       createdAt: '2026-05-20T08:00:00Z',
       updatedAt: '2026-05-20T08:00:00Z',
     },
@@ -67,5 +75,27 @@ describe('Map Illumination Mode Switcher & Styling', () => {
     fireEvent.click(cityOption);
     expect(cityOption).toHaveClass('bg-accent');
     expect(countryOption).not.toHaveClass('bg-accent');
+  });
+
+  it('computes finite coordinates when clicking the 2D SVG fallback map even with zero-sized jsdom bounding rect', () => {
+    const onMapClick = vi.fn();
+    const { container } = render(
+      <WorldMapView
+        footprints={dummyFootprints}
+        visitedCountryCodes={['TW']}
+        illuminationMode="city"
+        onSelectFootprint={() => {}}
+        onMapClick={onMapClick}
+      />
+    );
+
+    const fallbackCanvas = container.querySelector('[data-zoom-tier="far"]') as HTMLElement;
+    expect(fallbackCanvas).toBeTruthy();
+    fireEvent.click(fallbackCanvas, { clientX: 500, clientY: 250 });
+
+    expect(onMapClick).toHaveBeenCalledTimes(1);
+    const coords = onMapClick.mock.calls[0][0];
+    expect(Number.isFinite(coords.lat)).toBe(true);
+    expect(Number.isFinite(coords.lng)).toBe(true);
   });
 });

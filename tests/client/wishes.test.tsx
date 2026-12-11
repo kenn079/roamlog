@@ -93,9 +93,7 @@ describe('WishModal & WishCardModal', () => {
     const onDelete = vi.fn();
     const onFulfill = vi.fn();
 
-    // Mock confirm
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
-
+    // Mock confirm is NOT needed: inline two-step confirmation protects against accidental delete
     render(
       <WishCardModal
         wish={dummyWish}
@@ -113,8 +111,57 @@ describe('WishModal & WishCardModal', () => {
     fireEvent.click(screen.getByRole('button', { name: /實地踩點解鎖/i }));
     expect(onFulfill).toHaveBeenCalledWith(dummyWish);
 
-    // Click delete
+    // Two-step inline delete confirmation
     fireEvent.click(screen.getByTitle(/刪除心願/i));
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /確認刪除心願/i }));
     expect(onDelete).toHaveBeenCalledWith('wish-abc');
+  });
+
+  it('supports editing wish title, category, and note inside WishCardModal', async () => {
+    const dummyWish: Wish = {
+      id: 'wish-edit-1',
+      title: '一蘭拉麵總店',
+      coordinates: { lat: 33.593, lng: 130.404 },
+      countryCode: 'JP',
+      countryName: '日本',
+      cityName: '福岡',
+      category: 'food',
+      note: '宵夜去吃',
+      fulfilledFootprintId: null,
+      extensions: {},
+      createdAt: '2026-10-21T00:00:00Z',
+    };
+
+    const onUpdate = vi.fn().mockResolvedValue({ ...dummyWish, title: '一蘭本社總本店', note: '24小時營業' });
+
+    render(
+      <WishCardModal
+        wish={dummyWish}
+        onClose={vi.fn()}
+        onDelete={vi.fn()}
+        onFulfill={vi.fn()}
+        onUpdate={onUpdate}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /編輯心願/i }));
+    fireEvent.change(screen.getByLabelText(/編輯心願名稱/i), {
+      target: { value: '一蘭本社總本店' },
+    });
+    fireEvent.change(screen.getByLabelText(/編輯心願備註/i), {
+      target: { value: '24小時營業' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /儲存心願/i }));
+
+    await waitFor(() => {
+      expect(onUpdate).toHaveBeenCalledWith(
+        'wish-edit-1',
+        expect.objectContaining({
+          title: '一蘭本社總本店',
+          note: '24小時營業',
+        })
+      );
+    });
   });
 });

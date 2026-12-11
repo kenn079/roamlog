@@ -21,6 +21,7 @@ export interface Companion {
   id: string;
   name: string;
   avatarColor?: string;
+  updatedAt?: string;
 }
 
 export interface Footprint {
@@ -40,6 +41,7 @@ export interface Footprint {
   tripDayId: string | null;
   extensions: Record<string, unknown>;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CreateFootprintInput {
@@ -112,6 +114,7 @@ export interface Trip {
   days: TripDay[];
   extensions: Record<string, unknown>;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CreateTripInput {
@@ -151,6 +154,7 @@ export interface Wish {
   fulfilledFootprintId: string | null;
   extensions: Record<string, unknown>;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface CreateWishInput {
@@ -222,7 +226,7 @@ export interface Trail {
   startTime?: string;
   endTime?: string;
   tripId?: string | null;
-  source: 'google-timeline' | 'gpx' | 'kml' | 'geojson';
+  source: 'google-timeline' | 'timeline_json' | 'gpx' | 'kml' | 'geojson';
   createdAt: string;
 }
 

@@ -286,6 +286,17 @@ export function createApp(
     res.json(results);
   });
 
+  const SAFE_IMAGE_MIME_TO_EXT: Record<string, string> = {
+    jpeg: 'jpg',
+    jpg: 'jpg',
+    png: 'png',
+    webp: 'webp',
+    gif: 'gif',
+    avif: 'avif',
+    heic: 'heic',
+    heif: 'heif',
+  };
+
   app.post('/api/photos', (req, res) => {
     const { dataUrl, caption, takenAt } = req.body ?? {};
     if (!dataUrl || typeof dataUrl !== 'string') {
@@ -293,14 +304,29 @@ export function createApp(
       return;
     }
 
-    const match = /^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/.exec(dataUrl);
-    const id = randomUUID();
-    if (match) {
-      const ext = match[1] === 'jpeg' ? 'jpg' : match[1];
-      const base64Data = match[2];
+    if (/^data:/i.test(dataUrl)) {
+      const match = /^data:image\/([a-z0-9+.-]+);base64,([a-z0-9+/=\s]+)$/i.exec(dataUrl);
+      if (!match) {
+        res.status(400).json({ error: 'Invalid image data URL' });
+        return;
+      }
+      const subtype = match[1].toLowerCase();
+      const ext = Object.hasOwn(SAFE_IMAGE_MIME_TO_EXT, subtype)
+        ? SAFE_IMAGE_MIME_TO_EXT[subtype]
+        : undefined;
+      if (!ext) {
+        res.status(400).json({ error: `Unsupported image format: ${subtype}` });
+        return;
+      }
+      const buf = Buffer.from(match[2], 'base64');
+      if (buf.length === 0) {
+        res.status(400).json({ error: 'Empty image payload' });
+        return;
+      }
+      const id = randomUUID();
       const fileName = `${id}.${ext}`;
       const filePath = path.join(uploadsDir, fileName);
-      fs.writeFileSync(filePath, Buffer.from(base64Data, 'base64'));
+      fs.writeFileSync(filePath, buf);
       const photo: PhotoItem = {
         id,
         url: `/uploads/${fileName}`,
@@ -311,8 +337,13 @@ export function createApp(
       return;
     }
 
+    if (!/^(\/uploads\/|https?:\/\/)/i.test(dataUrl)) {
+      res.status(400).json({ error: 'Invalid photo URL protocol' });
+      return;
+    }
+
     const photo: PhotoItem = {
-      id,
+      id: randomUUID(),
       url: dataUrl,
       caption,
       takenAt,

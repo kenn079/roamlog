@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { StatsBar } from '../../src/client/components/StatsBar';
 import { PolaroidModal } from '../../src/client/components/PolaroidModal';
@@ -198,5 +198,131 @@ describe('StatsBar & PolaroidModal', () => {
     expect(geoJson.features).toHaveLength(2); // 1 polygon + 1 center point
     expect(geoJson.features.some((f: any) => f.properties.type === 'polygon')).toBe(true);
     expect(geoJson.features.some((f: any) => f.properties.type === 'point')).toBe(true);
+  });
+
+  it('supports editing a footprint and two-step delete confirmation in PolaroidModal', async () => {
+    const fp: Footprint = {
+      id: 'fp-edit',
+      title: '嵐山竹林',
+      coordinates: { lat: 35.017, lng: 135.671 },
+      countryCode: 'JP',
+      countryName: '日本',
+      cityName: '京都',
+      visitedAt: '2024-11-16',
+      photos: [],
+      note: '清晨沒有遊客',
+      rating: 4,
+      weather: null,
+      companions: [],
+      tripId: null,
+      tripDayId: null,
+      extensions: {},
+      createdAt: '2024-11-16T08:00:00Z',
+    };
+
+    const onUpdate = vi.fn().mockResolvedValue({ ...fp, title: '嵐山竹林小徑', note: '陽光灑落超美', rating: 5 });
+    const onDelete = vi.fn();
+
+    render(
+      <PolaroidModal
+        footprint={fp}
+        companions={[{ id: 'c1', name: 'Alice' }]}
+        onClose={() => {}}
+        onDelete={onDelete}
+        onUpdate={onUpdate}
+      />
+    );
+
+    // Two-step delete guard: first click should NOT immediately call onDelete
+    fireEvent.click(screen.getByRole('button', { name: /刪除足跡/i }));
+    expect(onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /確認刪除/i }));
+    expect(onDelete).toHaveBeenCalledWith('fp-edit');
+
+    // Enter edit mode, make a draft change, cancel, and re-open edit mode -> draft must reset
+    fireEvent.click(screen.getByRole('button', { name: /編輯足跡/i }));
+    fireEvent.change(screen.getByLabelText(/編輯地標名稱/i), {
+      target: { value: '未儲存草稿標題' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^取消$/i }));
+
+    fireEvent.click(screen.getByRole('button', { name: /編輯足跡/i }));
+    expect(screen.getByLabelText(/編輯地標名稱/i)).toHaveValue('嵐山竹林');
+
+    fireEvent.change(screen.getByLabelText(/編輯地標名稱/i), {
+      target: { value: '嵐山竹林小徑' },
+    });
+    fireEvent.change(screen.getByLabelText(/編輯隨筆短評/i), {
+      target: { value: '陽光灑落超美' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /儲存變更/i }));
+
+    await waitFor(() => {
+      expect(onUpdate).toHaveBeenCalledWith(
+        'fp-edit',
+        expect.objectContaining({
+          title: '嵐山竹林小徑',
+          note: '陽光灑落超美',
+        })
+      );
+    });
+  });
+
+  it('filters and sorts Polaroid cards in WorldMapView gallery', async () => {
+    if (!window.URL.createObjectURL) {
+      window.URL.createObjectURL = () => 'blob:mock';
+    }
+    const { WorldMapView } = await import('../../src/client/components/WorldMapView');
+    const fps: Footprint[] = [
+      {
+        id: 'fp-a',
+        title: '阿里山日出',
+        coordinates: { lat: 23.51, lng: 120.8 },
+        countryCode: 'TW',
+        countryName: '台灣',
+        cityName: '嘉義',
+        visitedAt: '2023-02-10',
+        photos: [],
+        note: '雲海壯觀',
+        rating: 5,
+        weather: null,
+        companions: [],
+        tripId: null,
+        tripDayId: null,
+        extensions: {},
+        createdAt: '2023-02-10T00:00:00Z',
+      },
+      {
+        id: 'fp-b',
+        title: '晴空塔夜景',
+        coordinates: { lat: 35.71, lng: 139.81 },
+        countryCode: 'JP',
+        countryName: '日本',
+        cityName: '東京',
+        visitedAt: '2024-08-20',
+        photos: [],
+        note: '市區燈海',
+        rating: 3,
+        weather: null,
+        companions: [],
+        tripId: null,
+        tripDayId: null,
+        extensions: {},
+        createdAt: '2024-08-20T00:00:00Z',
+      },
+    ];
+
+    render(
+      <WorldMapView
+        footprints={fps}
+        visitedCountryCodes={['TW', 'JP']}
+        onSelectFootprint={() => {}}
+      />
+    );
+
+    const searchInput = screen.getByPlaceholderText(/搜尋地標、城市、隨筆或旅伴/i);
+    fireEvent.change(searchInput, { target: { value: '雲海' } });
+    expect(screen.getAllByText('阿里山日出').length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText('2024-08-20 · 東京')).not.toBeInTheDocument();
   });
 });

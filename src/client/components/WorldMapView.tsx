@@ -1,7 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MapPin, Trash2, Tent } from 'lucide-react';
+import { MapPin, Trash2, Tent, Search, ArrowUpDown, X, LocateFixed, Globe } from 'lucide-react';
 import { EmptyCamp, tiltFor } from './CampDecor';
 import type { Theme } from '../lib/theme';
 import type { Coordinates, Footprint, IlluminationMode, Wish, Trail } from '../../shared/types';
@@ -10,6 +10,7 @@ import { extractFlightArcsFromFootprints } from '../lib/flightArcs';
 
 export interface WorldMapViewProps {
   footprints: Footprint[];
+  fogFootprints?: Footprint[];
   wishes?: Wish[];
   visitedCountryCodes: string[];
   routeCoordinates?: Coordinates[];
@@ -216,8 +217,25 @@ export function createWishMarkerElement(
   return el;
 }
 
+export function isWebGLSupported(): boolean {
+  if (typeof window === 'undefined' || typeof WebGLRenderingContext === 'undefined') {
+    return false;
+  }
+  try {
+    const canvas = document.createElement('canvas');
+    return Boolean(
+      canvas.getContext('webgl2') ||
+        canvas.getContext('webgl') ||
+        canvas.getContext('experimental-webgl')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function WorldMapView({
   footprints,
+  fogFootprints,
   wishes,
   visitedCountryCodes,
   routeCoordinates,
@@ -238,9 +256,39 @@ export function WorldMapView({
 
   const [mapReady, setMapReady] = useState(false);
   const [webglError, setWebglError] = useState(false);
+  const [gallerySearch, setGallerySearch] = useState('');
+  const [gallerySort, setGallerySort] = useState<'visited-desc' | 'visited-asc' | 'rating-desc'>('visited-desc');
+  const [confirmDeleteFpId, setConfirmDeleteFpId] = useState<string | null>(null);
+
+  const displayedFootprints = useMemo(() => {
+    const q = gallerySearch.trim().toLowerCase();
+    const filtered = q
+      ? footprints.filter((fp) => {
+          const companionNames = (fp.companions || []).map((c) => c.name).join(' ');
+          const haystack = `${fp.title} ${fp.cityName} ${fp.countryName} ${fp.countryCode} ${fp.note} ${companionNames}`.toLowerCase();
+          return haystack.includes(q);
+        })
+      : footprints;
+
+    return [...filtered].sort((a, b) => {
+      if (gallerySort === 'visited-asc') {
+        return a.visitedAt.localeCompare(b.visitedAt);
+      }
+      if (gallerySort === 'rating-desc') {
+        return (b.rating ?? 0) - (a.rating ?? 0) || b.visitedAt.localeCompare(a.visitedAt);
+      }
+      return b.visitedAt.localeCompare(a.visitedAt);
+    });
+  }, [footprints, gallerySearch, gallerySort]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+
+    const isMockedMap = Boolean((maplibregl.Map as unknown as { mock?: unknown })?.mock);
+    if (!isMockedMap && !isWebGLSupported()) {
+      setWebglError(true);
+      return;
+    }
 
     let resizeObserver: ResizeObserver | null = null;
 
@@ -309,10 +357,12 @@ export function WorldMapView({
         zoom: 2.3,
       });
 
-      map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+      if (typeof map.addControl === 'function') {
+        map.addControl(new maplibregl.NavigationControl(), 'bottom-right');
+      }
 
       const updateZoomTier = () => {
-        if (!containerRef.current || !map) return;
+        if (!containerRef.current || !map || typeof map.getZoom !== 'function') return;
         const z = map.getZoom();
         const tier = z < 3.8 ? 'far' : z < 7.5 ? 'mid' : 'near';
         if (containerRef.current.dataset.zoomTier !== tier) {
@@ -328,20 +378,24 @@ export function WorldMapView({
 
       if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
         resizeObserver = new ResizeObserver(() => {
-          map.resize();
+          if (typeof map.resize === 'function') {
+            map.resize();
+          }
         });
         resizeObserver.observe(containerRef.current);
       }
 
       map.on('load', () => {
-        map.resize();
+        if (typeof map.resize === 'function') {
+          map.resize();
+        }
 
         try {
           // ── 1. Fog of War Mask Layer (covers the unvisited/foggy world) ──
           const fogStyle = getFogLayerStyle(theme || 'light');
           map.addSource('fog-mask', {
             type: 'geojson',
-            data: generateFogMaskGeoJSON(footprints, trails) as any,
+            data: generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any,
           });
           map.addLayer({
             id: 'fog-mask-fill',
@@ -766,21 +820,48 @@ export function WorldMapView({
     }
   }, [visitedCountryCodes, footprints, mapReady]);
 
-  // Update trip route line
+  // Update trip route line and auto-focus bounds when routeCoordinates are active
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
+    const coords = (routeCoordinates ?? []).map((c) => [c.lng, c.lat] as [number, number]);
     const src = map.getSource('trip-route') as maplibregl.GeoJSONSource | undefined;
-    if (!src) return;
-    const coords = (routeCoordinates ?? []).map((c) => [c.lng, c.lat]);
-    src.setData({
-      type: 'Feature',
-      properties: {},
-      geometry: {
-        type: 'LineString',
-        coordinates: coords,
-      },
-    });
+    if (src?.setData) {
+      src.setData({
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: coords,
+        },
+      });
+    }
+
+    if (coords.length >= 2 && typeof map.fitBounds === 'function') {
+      let minLng = Infinity;
+      let minLat = Infinity;
+      let maxLng = -Infinity;
+      let maxLat = -Infinity;
+      for (const [lng, lat] of coords) {
+        if (lng < minLng) minLng = lng;
+        if (lat < minLat) minLat = lat;
+        if (lng > maxLng) maxLng = lng;
+        if (lat > maxLat) maxLat = lat;
+      }
+      if (minLng === maxLng && minLat === maxLat) {
+        map.flyTo?.({ center: [minLng, minLat], zoom: 13.5, duration: 900 });
+      } else {
+        map.fitBounds(
+          [
+            [minLng, minLat],
+            [maxLng, maxLat],
+          ],
+          { padding: 64, maxZoom: 13, duration: 900 }
+        );
+      }
+    } else if (coords.length === 1 && typeof map.flyTo === 'function') {
+      map.flyTo({ center: [coords[0][0], coords[0][1]], zoom: 13.5, duration: 900 });
+    }
   }, [routeCoordinates, mapReady]);
 
   // Fog of war mask visibility
@@ -814,12 +895,12 @@ export function WorldMapView({
 
       const fogSrc = map.getSource('fog-mask') as maplibregl.GeoJSONSource | undefined;
       if (fogSrc?.setData) {
-        fogSrc.setData(generateFogMaskGeoJSON(footprints, trails) as any);
+        fogSrc.setData(generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any);
       }
     } catch {
       // Ignore update errors before style ready
     }
-  }, [footprints, trails, mapReady]);
+  }, [footprints, fogFootprints, trails, mapReady]);
 
   // Update Polaroid & Wish markers
   useEffect(() => {
@@ -864,6 +945,39 @@ export function WorldMapView({
   return (
     <div className="relative w-full flex-1 flex flex-col">
       <div className="relative w-full h-[460px] sm:h-[500px] rounded-3xl overflow-hidden border border-line shadow-soft">
+        {!webglError && (
+          <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
+            <button
+              type="button"
+              aria-label="重置全球視野"
+              title="重置全球視野"
+              onClick={() => {
+                mapRef.current?.flyTo?.({ center: [121.5, 25.0], zoom: 2.3, duration: 800 });
+              }}
+              className="p-2 rounded-xl bg-surface/90 hover:bg-surface border border-line text-ink-soft hover:text-accent shadow-xs backdrop-blur-xs transition cursor-pointer"
+            >
+              <Globe className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="定位目前位置"
+              title="飛往目前 GPS 定位"
+              onClick={() => {
+                if (!navigator.geolocation) return;
+                navigator.geolocation.getCurrentPosition((pos) => {
+                  mapRef.current?.flyTo?.({
+                    center: [pos.coords.longitude, pos.coords.latitude],
+                    zoom: 12.5,
+                    duration: 900,
+                  });
+                });
+              }}
+              className="p-2 rounded-xl bg-surface/90 hover:bg-surface border border-line text-ink-soft hover:text-moss shadow-xs backdrop-blur-xs transition cursor-pointer"
+            >
+              <LocateFixed className="w-4 h-4" />
+            </button>
+          </div>
+        )}
         {!webglError ? (
           <div
             ref={containerRef}
@@ -884,8 +998,10 @@ export function WorldMapView({
             onClick={(e) => {
               if (!onMapClick) return;
               const rect = e.currentTarget.getBoundingClientRect();
-              const relX = (e.clientX - rect.left) / rect.width;
-              const relY = (e.clientY - rect.top) / rect.height;
+              const width = rect.width || 1000;
+              const height = rect.height || 500;
+              const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / width));
+              const relY = Math.max(0, Math.min(1, (e.clientY - rect.top) / height));
               const lng = Number((relX * 360 - 180).toFixed(4));
               const lat = Number((90 - relY * 180).toFixed(4));
               onMapClick({ lat, lng });
@@ -1038,22 +1154,70 @@ export function WorldMapView({
 
       {/* Bottom Polaroid Strip for quick browsing on both mobile & desktop */}
       <div className="mt-5">
-        <div className="flex items-center justify-between mb-3 px-1">
-          <h3 className="font-display text-sm font-semibold text-ink flex items-center gap-1.5">
-            <MapPin className="w-4 h-4 text-accent" />
-            已解鎖地標拍立得
-          </h3>
-          <span className="text-xs text-ink-faint">點擊卡片或地圖圖釘查看回憶詳情</span>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-3 px-1">
+          <div className="flex items-center gap-2">
+            <h3 className="font-display text-sm font-semibold text-ink flex items-center gap-1.5">
+              <MapPin className="w-4 h-4 text-accent" />
+              已解鎖地標拍立得 ({displayedFootprints.length})
+            </h3>
+            <span className="text-xs text-ink-faint hidden md:inline">
+              點擊卡片或地圖圖釘查看與編輯回憶
+            </span>
+          </div>
+
+          {footprints.length > 0 && (
+            <div className="flex items-center gap-2 flex-wrap">
+              <div className="relative flex items-center">
+                <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 pointer-events-none" />
+                <input
+                  type="text"
+                  value={gallerySearch}
+                  onChange={(e) => setGallerySearch(e.target.value)}
+                  placeholder="搜尋地標、城市、隨筆或旅伴..."
+                  className="field pl-8 pr-7 py-1.5 text-xs w-52 sm:w-60"
+                />
+                {gallerySearch && (
+                  <button
+                    type="button"
+                    aria-label="清除搜尋"
+                    onClick={() => setGallerySearch('')}
+                    className="absolute right-2 text-ink-faint hover:text-ink cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5 bg-surface-2 border border-line rounded-full px-3 py-1.5 text-xs">
+                <ArrowUpDown className="w-3.5 h-3.5 text-ink-soft" />
+                <select
+                  aria-label="排序足跡"
+                  value={gallerySort}
+                  onChange={(e) => setGallerySort(e.target.value as any)}
+                  className="bg-transparent text-ink font-semibold focus:outline-none cursor-pointer text-xs"
+                >
+                  <option value="visited-desc">最新造訪</option>
+                  <option value="visited-asc">最早造訪</option>
+                  <option value="rating-desc">最高評分</option>
+                </select>
+              </div>
+            </div>
+          )}
         </div>
 
         {footprints.length === 0 ? (
           <div className="panel p-8">
             <EmptyCamp message="尚未記錄符合條件的踩點足跡，點擊右上角「打卡踩點」或「舊照批次補登」點亮你的第一個地標吧！" />
           </div>
+        ) : displayedFootprints.length === 0 ? (
+          <div className="panel p-6 text-center text-xs text-ink-soft">
+            找不到符合「{gallerySearch}」的足跡回憶，試試其他關鍵字吧！
+          </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-            {footprints.map((fp) => {
+            {displayedFootprints.map((fp) => {
               const deg = tiltFor(fp.id);
+              const isConfirming = confirmDeleteFpId === fp.id;
               return (
                 <div
                   key={fp.id}
@@ -1061,20 +1225,44 @@ export function WorldMapView({
                   style={{ transform: `rotate(${deg}deg)` }}
                   className="group relative polaroid p-2 pb-3.5 rounded-sm border border-line/70 hover:!rotate-0 hover:-translate-y-1 transition text-left flex flex-col cursor-pointer"
                 >
-                  {onDeleteFootprint && (
-                    <button
-                      type="button"
-                      aria-label={`刪除 ${fp.title}`}
-                      title="刪除此踩點足跡"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDeleteFootprint(fp.id);
-                      }}
-                      className="absolute top-3.5 left-3.5 z-10 p-1.5 rounded-full bg-paper/90 text-paper-ink/70 hover:text-danger hover:bg-paper shadow-xs transition cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  {onDeleteFootprint &&
+                    (isConfirming ? (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 bg-paper/95 border border-danger/40 rounded-full px-1.5 py-0.5 shadow-sm"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteFpId(null);
+                            onDeleteFootprint(fp.id);
+                          }}
+                          className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-danger text-white cursor-pointer"
+                        >
+                          確定
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteFpId(null)}
+                          className="px-1 py-0.5 text-[10px] font-semibold text-paper-ink/75 cursor-pointer"
+                        >
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        aria-label={`刪除 ${fp.title}`}
+                        title="刪除此踩點足跡"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteFpId(fp.id);
+                        }}
+                        className="absolute top-3.5 left-3.5 z-10 p-1.5 rounded-full bg-paper/90 text-paper-ink/70 hover:text-danger hover:bg-paper shadow-xs transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    ))}
                   <div className="aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden mb-2 relative">
                     {fp.photos[0] ? (
                       <img

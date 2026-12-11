@@ -1,35 +1,160 @@
-import React, { useState } from 'react';
-import { X, Trash2, MapPin, Calendar, Star, Users, Tent } from 'lucide-react';
-import type { Footprint } from '../../shared/types';
+import React, { useEffect, useState } from 'react';
+import {
+  X,
+  Trash2,
+  MapPin,
+  Calendar,
+  Star,
+  Users,
+  Tent,
+  Pencil,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Camera,
+} from 'lucide-react';
+import { api, isSafePhotoUrl } from '../lib/api';
+import { compressImage } from '../lib/image';
+import type { Companion, CreateFootprintInput, Footprint, PhotoItem } from '../../shared/types';
 
 export interface PolaroidModalProps {
   footprint: Footprint;
+  companions?: Companion[];
   onClose: () => void;
   onDelete: (id: string) => void;
+  onUpdate?: (id: string, patch: Partial<CreateFootprintInput>) => Promise<Footprint | void> | void;
 }
 
 export function PolaroidModal({
   footprint,
+  companions = [],
   onClose,
   onDelete,
+  onUpdate,
 }: PolaroidModalProps): React.ReactElement {
   const [photoIndex, setPhotoIndex] = useState(0);
-  const currentPhoto = footprint.photos[photoIndex] ?? null;
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const [editTitle, setEditTitle] = useState(footprint.title);
+  const [editVisitedAt, setEditVisitedAt] = useState(footprint.visitedAt.slice(0, 10));
+  const [editCityName, setEditCityName] = useState(footprint.cityName);
+  const [editCountryName, setEditCountryName] = useState(footprint.countryName);
+  const [editNote, setEditNote] = useState(footprint.note);
+  const [editRating, setEditRating] = useState<number | null>(footprint.rating);
+  const [editPhotos, setEditPhotos] = useState<PhotoItem[]>(footprint.photos);
+  const [editCompanionIds, setEditCompanionIds] = useState<string[]>(
+    footprint.companions.map((c) => c.id)
+  );
+
+  function resetDraftFromFootprint() {
+    setEditTitle(footprint.title);
+    setEditVisitedAt(footprint.visitedAt.slice(0, 10));
+    setEditCityName(footprint.cityName);
+    setEditCountryName(footprint.countryName);
+    setEditNote(footprint.note);
+    setEditRating(footprint.rating);
+    setEditPhotos(footprint.photos);
+    setEditCompanionIds(footprint.companions.map((c) => c.id));
+  }
+
+  useEffect(() => {
+    setPhotoIndex(0);
+    setConfirmingDelete(false);
+    setEditing(false);
+    resetDraftFromFootprint();
+  }, [footprint]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (editing) return;
+      if (e.key === 'Escape') {
+        onClose();
+      } else if (e.key === 'ArrowLeft' && footprint.photos.length > 1) {
+        setPhotoIndex((i) => (i - 1 + footprint.photos.length) % footprint.photos.length);
+      } else if (e.key === 'ArrowRight' && footprint.photos.length > 1) {
+        setPhotoIndex((i) => (i + 1) % footprint.photos.length);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, footprint.photos.length, onClose]);
+
+  const activePhotos = editing ? editPhotos : footprint.photos;
+  const currentPhoto = activePhotos[photoIndex] ?? activePhotos[0] ?? null;
+
+  async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const files = Array.from(e.target.files ?? []);
+    for (const file of files) {
+      if (file.type === 'image/svg+xml') continue;
+      try {
+        const compressed = await compressImage(file);
+        if (!compressed || !isSafePhotoUrl(compressed)) continue;
+        try {
+          const uploaded = await api.uploadPhoto(compressed, file.name);
+          setEditPhotos((prev) => [...prev, uploaded]);
+        } catch {
+          if (isSafePhotoUrl(compressed)) {
+            setEditPhotos((prev) => [
+              ...prev,
+              { id: `local-${Date.now()}`, url: compressed, caption: file.name },
+            ]);
+          }
+        }
+      } catch {
+        // Ignore corrupted image
+      }
+    }
+  }
+
+  async function handleSaveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!onUpdate) return;
+    const trimmedTitle = editTitle.trim() || footprint.title;
+    setSaving(true);
+    try {
+      await onUpdate(footprint.id, {
+        title: trimmedTitle,
+        visitedAt: editVisitedAt || footprint.visitedAt,
+        cityName: editCityName.trim(),
+        countryName: editCountryName.trim(),
+        note: editNote,
+        rating: editRating,
+        photos: editPhotos,
+        companionIds: editCompanionIds,
+      });
+      setEditing(false);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const allAvailableCompanions = React.useMemo(() => {
+    const map = new Map<string, Companion>();
+    for (const c of companions) map.set(c.id, c);
+    for (const c of footprint.companions) {
+      if (!map.has(c.id)) map.set(c.id, c);
+    }
+    return Array.from(map.values());
+  }, [companions, footprint.companions]);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-md polaroid rounded-sm p-4 pb-7 border border-line transform rotate-[-0.5deg] transition"
+        className={`relative w-full max-w-md polaroid rounded-sm p-4 pb-7 border border-line transition my-6 ${
+          editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Controls */}
-        <div className="flex items-center justify-between mb-3">
-          <div className="flex items-center gap-1.5 text-xs font-medium text-paper-ink/70">
-            <MapPin className="w-3.5 h-3.5 text-accent" />
-            <span>
+        <div className="flex items-center justify-between gap-2 mb-3">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-paper-ink/70 min-w-0">
+            <MapPin className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span className="truncate">
               {[footprint.cityName, footprint.countryName || footprint.countryCode]
                 .filter(Boolean)
                 .join(' · ') ||
@@ -37,16 +162,58 @@ export function PolaroidModal({
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              aria-label="刪除足跡"
-              onClick={() => onDelete(footprint.id)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-danger bg-danger/10 hover:bg-danger/20 transition cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              <span>刪除</span>
-            </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {onUpdate && !editing && !confirmingDelete && (
+              <button
+                type="button"
+                aria-label="編輯足跡"
+                onClick={() => {
+                  resetDraftFromFootprint();
+                  setEditing(true);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-accent bg-accent/12 hover:bg-accent/20 transition cursor-pointer"
+              >
+                <Pencil className="w-3 h-3" />
+                <span>編輯</span>
+              </button>
+            )}
+
+            {!editing && !confirmingDelete && (
+              <button
+                type="button"
+                aria-label="刪除足跡"
+                onClick={() => setConfirmingDelete(true)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-danger bg-danger/10 hover:bg-danger/20 transition cursor-pointer"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>刪除</span>
+              </button>
+            )}
+
+            {confirmingDelete && (
+              <div className="inline-flex items-center gap-1 bg-danger/10 border border-danger/30 rounded-full px-1.5 py-0.5">
+                <button
+                  type="button"
+                  aria-label="確認刪除"
+                  onClick={() => {
+                    setConfirmingDelete(false);
+                    onDelete(footprint.id);
+                  }}
+                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white hover:opacity-90 transition cursor-pointer"
+                >
+                  確認刪除
+                </button>
+                <button
+                  type="button"
+                  aria-label="取消刪除"
+                  onClick={() => setConfirmingDelete(false)}
+                  className="px-2 py-0.5 rounded-full text-[11px] font-semibold text-paper-ink/75 hover:text-paper-ink cursor-pointer"
+                >
+                  取消
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               aria-label="關閉卡片"
@@ -83,66 +250,275 @@ export function PolaroidModal({
             </div>
           )}
 
-          {/* Photo Carousel Dots */}
-          {footprint.photos.length > 1 && (
-            <div className="absolute bottom-2.5 inset-x-0 flex justify-center gap-1.5">
-              {footprint.photos.map((p, idx) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setPhotoIndex(idx)}
-                  className={`w-2 h-2 rounded-full transition cursor-pointer ${
-                    idx === photoIndex ? 'bg-accent scale-125' : 'bg-paper/70'
-                  }`}
+          {/* Prev / Next Arrows for Multi-Photo Polaroid */}
+          {activePhotos.length > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label="上一張照片"
+                onClick={() =>
+                  setPhotoIndex((i) => (i - 1 + activePhotos.length) % activePhotos.length)
+                }
+                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
+              >
+                <ChevronLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="下一張照片"
+                onClick={() => setPhotoIndex((i) => (i + 1) % activePhotos.length)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+              <div className="absolute bottom-2.5 inset-x-0 flex justify-center gap-1.5">
+                {activePhotos.map((p, idx) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPhotoIndex(idx)}
+                    className={`w-2 h-2 rounded-full transition cursor-pointer ${
+                      idx === photoIndex ? 'bg-accent scale-125' : 'bg-paper/70'
+                    }`}
+                  />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* Edit Mode vs View Mode */}
+        {editing ? (
+          <form onSubmit={handleSaveEdit} className="px-1 space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                  地標名稱
+                </label>
+                <input
+                  type="text"
+                  aria-label="編輯地標名稱"
+                  required
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  className="field w-full px-2.5 py-1.5 text-xs"
                 />
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Polaroid Caption & Story Area */}
-        <div className="px-2 space-y-3">
-          <div className="flex items-start justify-between gap-2">
-            <h3 className="font-display text-xl font-bold text-paper-ink tracking-tight">
-              {footprint.title}
-            </h3>
-            {footprint.rating !== null && (
-              <div className="flex items-center gap-0.5 text-sun shrink-0">
-                {Array.from({ length: footprint.rating }).map((_, idx) => (
-                  <Star key={idx} className="w-4 h-4 fill-sun text-sun" />
-                ))}
               </div>
-            )}
-          </div>
-
-          {footprint.note && (
-            <p className="text-paper-ink/85 text-sm leading-relaxed whitespace-pre-wrap bg-paper-ink/5 p-3 rounded-lg border-l-2 border-accent">
-              {footprint.note}
-            </p>
-          )}
-
-          {/* Date & Companions Footer */}
-          <div className="pt-2 border-t border-paper-ink/15 flex items-center justify-between flex-wrap gap-2 text-xs text-paper-ink/70">
-            <div className="flex items-center gap-1.5">
-              <Calendar className="w-3.5 h-3.5 text-paper-ink/50" />
-              <span>{footprint.visitedAt.slice(0, 10)}</span>
+              <div>
+                <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                  造訪日期
+                </label>
+                <input
+                  type="date"
+                  aria-label="編輯造訪日期"
+                  value={editVisitedAt}
+                  onChange={(e) => setEditVisitedAt(e.target.value)}
+                  className="field w-full px-2.5 py-1.5 text-xs"
+                />
+              </div>
             </div>
 
-            {footprint.companions.length > 0 && (
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <Users className="w-3.5 h-3.5 text-paper-ink/50" />
-                {footprint.companions.map((c) => (
-                  <span
-                    key={c.id}
-                    className="px-2 py-0.5 rounded-full bg-accent/15 text-paper-ink font-medium"
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                  城市／地區
+                </label>
+                <input
+                  type="text"
+                  aria-label="編輯城市名稱"
+                  value={editCityName}
+                  onChange={(e) => setEditCityName(e.target.value)}
+                  placeholder="例如：京都"
+                  className="field w-full px-2.5 py-1.5 text-xs"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                  國家名稱
+                </label>
+                <input
+                  type="text"
+                  aria-label="編輯國家名稱"
+                  value={editCountryName}
+                  onChange={(e) => setEditCountryName(e.target.value)}
+                  placeholder="例如：日本"
+                  className="field w-full px-2.5 py-1.5 text-xs"
+                />
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] font-semibold text-paper-ink/70">隨筆短評</label>
+                <div className="flex items-center gap-0.5">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <button
+                      key={star}
+                      type="button"
+                      onClick={() => setEditRating(star)}
+                      className="cursor-pointer p-0.5"
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          (editRating ?? 0) >= star
+                            ? 'fill-sun text-sun'
+                            : 'text-paper-ink/25'
+                        }`}
+                      />
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <textarea
+                rows={3}
+                aria-label="編輯隨筆短評"
+                value={editNote}
+                onChange={(e) => setEditNote(e.target.value)}
+                className="field w-full px-2.5 py-1.5 text-xs"
+                placeholder="記錄旅途中的感動瞬間..."
+              />
+            </div>
+
+            {/* Edit Photos */}
+            <div>
+              <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                照片管理
+              </label>
+              <div className="flex items-center gap-2 flex-wrap">
+                {editPhotos.map((p, idx) => (
+                  <div
+                    key={p.id}
+                    className="relative w-12 h-12 rounded-lg overflow-hidden border border-line group"
                   >
-                    {c.name}
-                  </span>
+                    <img src={p.url} alt="" className="w-full h-full object-cover" />
+                    <button
+                      type="button"
+                      aria-label="移除照片"
+                      onClick={() => {
+                        setEditPhotos((prev) => prev.filter((item) => item.id !== p.id));
+                        if (photoIndex >= idx && photoIndex > 0) {
+                          setPhotoIndex((v) => v - 1);
+                        }
+                      }}
+                      className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/70 text-white flex items-center justify-center text-[10px] cursor-pointer"
+                    >
+                      ×
+                    </button>
+                  </div>
                 ))}
+                <label className="w-12 h-12 rounded-lg border border-dashed border-line hover:border-accent flex flex-col items-center justify-center text-paper-ink/60 hover:text-accent cursor-pointer transition bg-surface-2/50">
+                  <Camera className="w-4 h-4" />
+                  <input
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    onChange={handlePhotoUpload}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {allAvailableCompanions.length > 0 && (
+              <div>
+                <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                  同行旅伴
+                </label>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  {allAvailableCompanions.map((c) => {
+                    const active = editCompanionIds.includes(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        data-active={active}
+                        onClick={() =>
+                          setEditCompanionIds((prev) =>
+                            prev.includes(c.id)
+                              ? prev.filter((id) => id !== c.id)
+                              : [...prev, c.id]
+                          )
+                        }
+                        className="chip px-2.5 py-0.5 text-[11px]"
+                      >
+                        {c.name}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-paper-ink/15">
+              <button
+                type="button"
+                onClick={() => {
+                  resetDraftFromFootprint();
+                  setPhotoIndex((prev) =>
+                    footprint.photos.length > 0
+                      ? Math.min(prev, footprint.photos.length - 1)
+                      : 0
+                  );
+                  setEditing(false);
+                }}
+                className="btn-soft px-3 py-1.5 text-xs"
+              >
+                取消
+              </button>
+              <button
+                type="submit"
+                disabled={saving}
+                className="btn-primary px-3.5 py-1.5 text-xs"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>儲存變更</span>
+              </button>
+            </div>
+          </form>
+        ) : (
+          <div className="px-2 space-y-3">
+            <div className="flex items-start justify-between gap-2">
+              <h3 className="font-display text-xl font-bold text-paper-ink tracking-tight">
+                {footprint.title}
+              </h3>
+              {footprint.rating !== null && (
+                <div className="flex items-center gap-0.5 text-sun shrink-0">
+                  {Array.from({ length: footprint.rating }).map((_, idx) => (
+                    <Star key={idx} className="w-4 h-4 fill-sun text-sun" />
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {footprint.note && (
+              <p className="text-paper-ink/85 text-sm leading-relaxed whitespace-pre-wrap bg-paper-ink/5 p-3 rounded-lg border-l-2 border-accent">
+                {footprint.note}
+              </p>
+            )}
+
+            {/* Date & Companions Footer */}
+            <div className="pt-2 border-t border-paper-ink/15 flex items-center justify-between flex-wrap gap-2 text-xs text-paper-ink/70">
+              <div className="flex items-center gap-1.5">
+                <Calendar className="w-3.5 h-3.5 text-paper-ink/50" />
+                <span>{footprint.visitedAt.slice(0, 10)}</span>
+              </div>
+
+              {footprint.companions.length > 0 && (
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <Users className="w-3.5 h-3.5 text-paper-ink/50" />
+                  {footprint.companions.map((c) => (
+                    <span
+                      key={c.id}
+                      className="px-2 py-0.5 rounded-full bg-accent/15 text-paper-ink font-medium"
+                    >
+                      {c.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

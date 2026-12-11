@@ -3,7 +3,7 @@
  * Interacts with user's private Google Drive appDataFolder (zero 3rd-party database dependency).
  */
 
-import type { BackupPayload, GoogleAuthInfo, SyncManifest } from '../../src/shared/types';
+import type { BackupPayload, GoogleAuthInfo, SyncManifest } from '../../shared/types';
 
 export const DRIVE_APPDATA_FILE_NAME = 'roamlog_data.json';
 export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata https://www.googleapis.com/auth/userinfo.profile https://www.googleapis.com/auth/userinfo.email';

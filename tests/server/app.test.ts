@@ -95,4 +95,37 @@ describe('Express API routes', () => {
     const footprintsAfterDelete = await request(app).get('/api/footprints');
     expect(footprintsAfterDelete.body).toHaveLength(0);
   });
+
+  it('rejects unsafe SVG/non-raster photo uploads with 400 and stamps updatedAt on updates', async () => {
+    const mockEnrich = new EnrichmentService(vi.fn().mockRejectedValue(new Error('offline')) as unknown as typeof fetch);
+    const app = createApp(repo, mockEnrich, tmpUploads);
+
+    const svgRes = await request(app).post('/api/photos').send({
+      dataUrl: 'data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9ImFsZXJ0KDEpIj48L3N2Zz4=',
+    });
+    expect(svgRes.status).toBe(400);
+
+    const protoRes = await request(app).post('/api/photos').send({
+      dataUrl: 'data:image/constructor;base64,AAAA',
+    });
+    expect(protoRes.status).toBe(400);
+
+    const fpRes = await request(app).post('/api/footprints').send({
+      title: 'Initial Spot',
+      coordinates: { lat: 25.03, lng: 121.56 },
+      visitedAt: '2026-10-01',
+      autoEnrich: false,
+    });
+    expect(fpRes.status).toBe(201);
+
+    const patchFpRes = await request(app)
+      .patch(`/api/footprints/${fpRes.body.id}`)
+      .send({ title: 'Updated Spot', note: 'Edited note', rating: 4 });
+    expect(patchFpRes.status).toBe(200);
+    expect(patchFpRes.body.title).toBe('Updated Spot');
+    expect(patchFpRes.body.updatedAt).toBeTruthy();
+
+    const backupRes = await request(app).get('/api/backup/export');
+    expect(backupRes.body.footprints[0].updatedAt).toBe(patchFpRes.body.updatedAt);
+  });
 });

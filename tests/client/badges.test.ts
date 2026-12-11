@@ -145,7 +145,7 @@ describe('badges engine', () => {
     ];
 
     const wishes: Partial<Wish>[] = [
-      { id: 'w-1', title: 'Climb Mt Fuji', fulfilled: true, coordinates: { lat: 35.36, lng: 138.72 } },
+      { id: 'w-1', title: 'Climb Mt Fuji', fulfilledFootprintId: '1', coordinates: { lat: 35.36, lng: 138.72 } },
     ];
 
     const result = evaluateBadges(fps as Footprint[], [], wishes as Wish[]);
@@ -164,5 +164,15 @@ describe('badges engine', () => {
 
     const seasonsBadge = result.find((b) => b.badgeId === 'b-four-seasons');
     expect(seasonsBadge?.unlocked).toBe(true); // March (spring), July (summer), Oct (autumn), Dec (winter)
+  });
+
+  it('does not unlock b-wish-fulfilled when fulfilledFootprintId is null', () => {
+    const wishes: Partial<Wish>[] = [
+      { id: 'w-unfulfilled', title: 'Someday', fulfilledFootprintId: null, coordinates: { lat: 35.0, lng: 139.0 } },
+    ];
+    const result = evaluateBadges([], [], wishes as Wish[]);
+    const wishBadge = result.find((b) => b.badgeId === 'b-wish-fulfilled');
+    expect(wishBadge?.unlocked).toBe(false);
+    expect(wishBadge?.progress).toBe(0);
   });
 });

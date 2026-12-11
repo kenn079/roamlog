@@ -10,7 +10,7 @@ import {
   CloudSun,
   Users,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
 import type {
   Companion,
@@ -142,17 +142,20 @@ export function CheckInModal({
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
     for (const file of files) {
+      if (file.type === 'image/svg+xml') continue;
       try {
         const compressed = await compressImage(file);
-        if (!compressed) continue;
+        if (!compressed || !isSafePhotoUrl(compressed)) continue;
         try {
           const uploaded = await api.uploadPhoto(compressed, file.name);
           setPhotos((prev) => [...prev, uploaded]);
         } catch {
-          setPhotos((prev) => [
-            ...prev,
-            { id: `local-${Date.now()}`, url: compressed, caption: file.name },
-          ]);
+          if (isSafePhotoUrl(compressed)) {
+            setPhotos((prev) => [
+              ...prev,
+              { id: `local-${Date.now()}`, url: compressed, caption: file.name },
+            ]);
+          }
         }
       } catch {
         // Ignore corrupted file upload

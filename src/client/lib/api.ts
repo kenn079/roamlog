@@ -16,15 +16,9 @@ import type {
   Wish,
 } from '../../shared/types';
 import { compressImage } from './image';
+import { readLocalStore, writeLocalStore, type StaticLocalStore } from './localStore';
 
-const STORAGE_KEY = 'roamlog_static_store_v1';
-
-interface LocalStore {
-  companions: Companion[];
-  footprints: Footprint[];
-  trips: Trip[];
-  wishes: Wish[];
-}
+type LocalStore = StaticLocalStore;
 
 function uid(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -33,31 +27,7 @@ function uid(): string {
   return `id-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
 }
 
-function loadStore(): LocalStore {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { companions: [], footprints: [], trips: [], wishes: [] };
-    const parsed = JSON.parse(raw) as Partial<LocalStore>;
-    return {
-      companions: Array.isArray(parsed.companions) ? parsed.companions : [],
-      footprints: Array.isArray(parsed.footprints) ? parsed.footprints : [],
-      trips: Array.isArray(parsed.trips) ? parsed.trips : [],
-      wishes: Array.isArray(parsed.wishes) ? parsed.wishes : [],
-    };
-  } catch {
-    return { companions: [], footprints: [], trips: [], wishes: [] };
-  }
-}
-
-function saveStore(store: LocalStore): void {
-  try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(store));
-  } catch {
-    // Ignore quota errors
-  }
-}
-
-function localCreateWish(store: LocalStore, input: CreateWishInput): Wish {
+async function localCreateWish(store: LocalStore, input: CreateWishInput): Promise<Wish> {
   const wish: Wish = {
     id: uid(),
     title: input.title.trim(),
@@ -72,7 +42,7 @@ function localCreateWish(store: LocalStore, input: CreateWishInput): Wish {
     createdAt: new Date().toISOString(),
   };
   store.wishes.unshift(wish);
-  saveStore(store);
+  await writeLocalStore(store);
   return wish;
 }
 
@@ -198,6 +168,16 @@ function isStaticHost(): boolean {
   );
 }
 
+export function isSafePhotoUrl(url: string): boolean {
+  if (!url || typeof url !== 'string') return false;
+  if (/^data:/i.test(url)) {
+    return /^data:image\/(jpeg|jpg|png|webp|gif|avif|heic|heif);base64,[a-z0-9+/=\s]+$/i.test(
+      url
+    );
+  }
+  return /^(\/uploads\/|https?:\/\/|blob:)/i.test(url);
+}
+
 async function requestOrFallback<T>(
   url: string,
   init: RequestInit | undefined,
@@ -206,26 +186,34 @@ async function requestOrFallback<T>(
   if (isStaticHost()) {
     return fallbackFn();
   }
+  let res: Response;
   try {
-    const res = await fetch(url, {
+    res = await fetch(url, {
       headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
       ...init,
     });
-    if (!res.ok) {
-      const contentType = res.headers.get('content-type') || '';
-      if (res.status === 404 && !contentType.includes('application/json')) {
-        return fallbackFn();
-      }
-      const errBody = await res.json().catch(() => ({}));
-      throw new Error(errBody.error || `Request failed: ${res.status}`);
+  } catch {
+    return fallbackFn();
+  }
+
+  if (!res.ok) {
+    const contentType = res.headers.get('content-type') || '';
+    // Fallback to static browser store when served on a static host or Vite dev server without Express running
+    if (!contentType.includes('application/json') && (res.status === 404 || res.status >= 500)) {
+      return fallbackFn();
     }
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.error || `Request failed: ${res.status}`);
+  }
+
+  try {
     return (await res.json()) as T;
   } catch {
     return fallbackFn();
   }
 }
 
-function localCreateFootprint(store: LocalStore, input: CreateFootprintInput): Footprint {
+async function localCreateFootprint(store: LocalStore, input: CreateFootprintInput): Promise<Footprint> {
   const comps = store.companions.filter((c) => (input.companionIds ?? []).includes(c.id));
   const fp: Footprint = {
     id: uid(),
@@ -246,14 +234,14 @@ function localCreateFootprint(store: LocalStore, input: CreateFootprintInput): F
     createdAt: new Date().toISOString(),
   };
   store.footprints.unshift(fp);
-  saveStore(store);
+  await writeLocalStore(store);
   return fp;
 }
 
 export const api = {
   getStats(): Promise<FootprintStats> {
-    return requestOrFallback('/api/stats', undefined, () => {
-      const store = loadStore();
+    return requestOrFallback('/api/stats', undefined, async () => {
+      const store = await readLocalStore();
       const countrySet = new Set<string>();
       const citySet = new Set<string>();
       const yearSet = new Set<string>();
@@ -275,18 +263,18 @@ export const api = {
   },
 
   listCompanions(): Promise<Companion[]> {
-    return requestOrFallback('/api/companions', undefined, () => loadStore().companions);
+    return requestOrFallback('/api/companions', undefined, async () => (await readLocalStore()).companions);
   },
 
   createCompanion(name: string, avatarColor: string = '#f59e0b'): Promise<Companion> {
     return requestOrFallback(
       '/api/companions',
       { method: 'POST', body: JSON.stringify({ name, avatarColor }) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const c: Companion = { id: uid(), name: name.trim(), avatarColor };
         store.companions.push(c);
-        saveStore(store);
+        await writeLocalStore(store);
         return c;
       }
     );
@@ -299,8 +287,8 @@ export const api = {
     if (filter?.companionId) params.set('companionId', filter.companionId);
     if (filter?.tripId) params.set('tripId', filter.tripId);
     const qs = params.toString();
-    return requestOrFallback(`/api/footprints${qs ? `?${qs}` : ''}`, undefined, () => {
-      const store = loadStore();
+    return requestOrFallback(`/api/footprints${qs ? `?${qs}` : ''}`, undefined, async () => {
+      const store = await readLocalStore();
       return store.footprints.filter((f) => {
         if (filter?.year && f.visitedAt.slice(0, 4) !== filter.year) return false;
         if (filter?.countryCode && f.countryCode.toUpperCase() !== filter.countryCode.toUpperCase())
@@ -330,7 +318,7 @@ export const api = {
             if (!enrichedInput.cityName) enrichedInput.cityName = enriched.geo.cityName;
           }
         }
-        const store = loadStore();
+        const store = await readLocalStore();
         return localCreateFootprint(store, enrichedInput);
       }
     );
@@ -340,8 +328,8 @@ export const api = {
     return requestOrFallback(
       `/api/footprints/${id}`,
       { method: 'PATCH', body: JSON.stringify(patch) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const idx = store.footprints.findIndex((f) => f.id === id);
         if (idx === -1) throw new Error('Footprint not found');
         const prev = store.footprints[idx];
@@ -361,66 +349,99 @@ export const api = {
             patch.companionIds !== undefined
               ? store.companions.filter((c) => patch.companionIds!.includes(c.id))
               : prev.companions,
+          updatedAt: new Date().toISOString(),
         };
         store.footprints[idx] = updated;
-        saveStore(store);
+        for (const t of store.trips) {
+          for (const d of t.days) {
+            for (const it of d.items) {
+              if (it.footprintId === id) {
+                it.footprint = updated;
+              }
+            }
+          }
+        }
+        await writeLocalStore(store);
         return updated;
       }
     );
   },
 
   deleteFootprint(id: string): Promise<void> {
-    const cleanLocal = () => {
-      const store = loadStore();
+    const cleanLocal = async () => {
+      const now = new Date().toISOString();
+      const store = await readLocalStore();
       store.footprints = store.footprints.filter((f) => f.id !== id);
       for (const t of store.trips) {
+        let changed = false;
         for (const d of t.days) {
+          const before = d.items.length;
           d.items = d.items.filter((item) => item.footprintId !== id);
+          if (d.items.length !== before) changed = true;
+        }
+        if (changed) t.updatedAt = now;
+      }
+      for (const w of store.wishes) {
+        if (w.fulfilledFootprintId === id) {
+          w.fulfilledFootprintId = null;
+          w.updatedAt = now;
         }
       }
-      saveStore(store);
+      await writeLocalStore(store);
       return { ok: true };
     };
     return requestOrFallback(`/api/footprints/${id}`, { method: 'DELETE' }, cleanLocal).then(
-      () => {
-        cleanLocal();
+      async () => {
+        await cleanLocal();
       }
     );
   },
 
   deleteTripItem(itemId: string): Promise<void> {
-    const cleanLocal = () => {
-      const store = loadStore();
+    const cleanLocal = async () => {
+      const now = new Date().toISOString();
+      const store = await readLocalStore();
       let linkedFootprintId: string | null = null;
       for (const t of store.trips) {
+        let changed = false;
         for (const d of t.days) {
           const found = d.items.find((item) => item.id === itemId);
-          if (found?.footprintId) {
-            linkedFootprintId = found.footprintId;
+          if (found) {
+            changed = true;
+            if (found.footprintId) {
+              linkedFootprintId = found.footprintId;
+            }
           }
           d.items = d.items.filter((item) => item.id !== itemId);
         }
+        if (changed) t.updatedAt = now;
       }
       if (linkedFootprintId) {
         store.footprints = store.footprints.filter((f) => f.id !== linkedFootprintId);
+        for (const w of store.wishes) {
+          if (w.fulfilledFootprintId === linkedFootprintId) {
+            w.fulfilledFootprintId = null;
+            w.updatedAt = now;
+          }
+        }
       }
-      saveStore(store);
+      await writeLocalStore(store);
       return { ok: true };
     };
     return requestOrFallback(`/api/trip-items/${itemId}`, { method: 'DELETE' }, cleanLocal).then(
-      () => {
-        cleanLocal();
+      async () => {
+        await cleanLocal();
       }
     );
   },
 
   listTrips(): Promise<Trip[]> {
-    return requestOrFallback('/api/trips', undefined, () => loadStore().trips);
+    return requestOrFallback('/api/trips', undefined, async () => (await readLocalStore()).trips);
   },
 
   getTrip(id: string): Promise<Trip> {
-    return requestOrFallback(`/api/trips/${id}`, undefined, () => {
-      const found = loadStore().trips.find((t) => t.id === id);
+    return requestOrFallback(`/api/trips/${id}`, undefined, async () => {
+      const found = (await readLocalStore()).trips.find((t) => t.id === id);
       if (!found) throw new Error('Trip not found');
       return found;
     });
@@ -430,8 +451,8 @@ export const api = {
     return requestOrFallback(
       '/api/trips',
       { method: 'POST', body: JSON.stringify(input) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const tripId = uid();
         const dayCount = Math.max(1, input.dayCount ?? 1);
         const days: TripDay[] = [];
@@ -465,7 +486,7 @@ export const api = {
           createdAt: new Date().toISOString(),
         };
         store.trips.unshift(trip);
-        saveStore(store);
+        await writeLocalStore(store);
         return trip;
       }
     );
@@ -475,17 +496,26 @@ export const api = {
     return requestOrFallback(
       `/api/trips/${id}`,
       { method: 'PATCH', body: JSON.stringify(patch) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const idx = store.trips.findIndex((t) => t.id === id);
         if (idx === -1) throw new Error('Trip not found');
+        const prev = store.trips[idx];
         store.trips[idx] = {
-          ...store.trips[idx],
-          title: patch.title ?? store.trips[idx].title,
-          status: patch.status ?? store.trips[idx].status,
-          summaryNote: patch.summaryNote ?? store.trips[idx].summaryNote,
+          ...prev,
+          title: patch.title ?? prev.title,
+          coverPhoto: patch.coverPhoto !== undefined ? patch.coverPhoto : prev.coverPhoto,
+          startDate: patch.startDate !== undefined ? patch.startDate : prev.startDate,
+          endDate: patch.endDate !== undefined ? patch.endDate : prev.endDate,
+          status: patch.status ?? prev.status,
+          companions:
+            patch.companionIds !== undefined
+              ? store.companions.filter((c) => patch.companionIds!.includes(c.id))
+              : prev.companions,
+          summaryNote: patch.summaryNote ?? prev.summaryNote,
+          updatedAt: new Date().toISOString(),
         };
-        saveStore(store);
+        await writeLocalStore(store);
         return store.trips[idx];
       }
     );
@@ -495,16 +525,18 @@ export const api = {
     return requestOrFallback(
       `/api/trips/${id}`,
       { method: 'DELETE' },
-      () => {
-        const store = loadStore();
+      async () => {
+        const now = new Date().toISOString();
+        const store = await readLocalStore();
         store.trips = store.trips.filter((t) => t.id !== id);
         for (const f of store.footprints) {
           if (f.tripId === id) {
             f.tripId = null;
             f.tripDayId = null;
+            f.updatedAt = now;
           }
         }
-        saveStore(store);
+        await writeLocalStore(store);
         return { ok: true };
       }
     ).then(() => undefined);
@@ -517,8 +549,8 @@ export const api = {
     return requestOrFallback(
       `/api/trips/${tripId}/days`,
       { method: 'POST', body: JSON.stringify(input) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const trip = store.trips.find((t) => t.id === tripId);
         if (!trip) throw new Error('Trip not found');
         const nextNum = input.dayNumber ?? trip.days.length + 1;
@@ -531,7 +563,8 @@ export const api = {
           items: [],
         };
         trip.days.push(day);
-        saveStore(store);
+        trip.updatedAt = new Date().toISOString();
+        await writeLocalStore(store);
         return day;
       }
     );
@@ -549,8 +582,8 @@ export const api = {
     return requestOrFallback(
       `/api/trip-days/${dayId}/items`,
       { method: 'POST', body: JSON.stringify(input) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         for (const trip of store.trips) {
           const day = trip.days.find((d) => d.id === dayId);
           if (day) {
@@ -568,7 +601,8 @@ export const api = {
               extensions: {},
             };
             day.items.push(item);
-            saveStore(store);
+            trip.updatedAt = new Date().toISOString();
+            await writeLocalStore(store);
             return item;
           }
         }
@@ -581,8 +615,8 @@ export const api = {
     return requestOrFallback(
       `/api/trip-days/${dayId}/reorder`,
       { method: 'PUT', body: JSON.stringify({ orderedItemIds }) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         for (const trip of store.trips) {
           const day = trip.days.find((d) => d.id === dayId);
           if (day) {
@@ -592,7 +626,8 @@ export const api = {
             day.items.forEach((it, idx) => {
               it.sortOrder = idx + 1;
             });
-            saveStore(store);
+            trip.updatedAt = new Date().toISOString();
+            await writeLocalStore(store);
             return day.items;
           }
         }
@@ -609,13 +644,13 @@ export const api = {
       `/api/trip-items/${itemId}/checkin`,
       { method: 'POST', body: JSON.stringify(input) },
       async () => {
-        const store = loadStore();
+        const store = await readLocalStore();
         for (const trip of store.trips) {
           for (const day of trip.days) {
             const item = day.items.find((i) => i.id === itemId);
             if (item) {
               const enriched = await browserEnrich(input.coordinates, input.visitedAt);
-              const fp = localCreateFootprint(store, {
+              const fp = await localCreateFootprint(store, {
                 title: input.title ?? item.title,
                 coordinates: input.coordinates,
                 countryCode: input.countryCode || enriched.geo?.countryCode,
@@ -634,7 +669,8 @@ export const api = {
               item.footprintId = fp.id;
               item.footprint = fp;
               item.coordinates = input.coordinates;
-              saveStore(store);
+              trip.updatedAt = new Date().toISOString();
+              await writeLocalStore(store);
               return { tripItem: item, footprint: fp };
             }
           }
@@ -652,12 +688,12 @@ export const api = {
       `/api/trip-days/${dayId}/live-checkin`,
       { method: 'POST', body: JSON.stringify(input) },
       async () => {
-        const store = loadStore();
+        const store = await readLocalStore();
         for (const trip of store.trips) {
           const day = trip.days.find((d) => d.id === dayId);
           if (day) {
             const enriched = await browserEnrich(input.coordinates, input.visitedAt);
-            const fp = localCreateFootprint(store, {
+            const fp = await localCreateFootprint(store, {
               ...input,
               countryCode: input.countryCode || enriched.geo?.countryCode,
               countryName: input.countryName || enriched.geo?.countryName,
@@ -681,7 +717,8 @@ export const api = {
               extensions: {},
             };
             day.items.push(item);
-            saveStore(store);
+            trip.updatedAt = new Date().toISOString();
+            await writeLocalStore(store);
             return { tripItem: item, footprint: fp };
           }
         }
@@ -729,14 +766,21 @@ export const api = {
   },
 
   uploadPhoto(dataUrl: string, caption?: string, takenAt?: string): Promise<PhotoItem> {
+    if (!isSafePhotoUrl(dataUrl)) {
+      return Promise.reject(new Error('Unsupported image format'));
+    }
     return requestOrFallback(
       '/api/photos',
       { method: 'POST', body: JSON.stringify({ dataUrl, caption, takenAt }) },
       async () => {
         const compressed = await compressImage(dataUrl);
+        const finalUrl = compressed || dataUrl;
+        if (!isSafePhotoUrl(finalUrl)) {
+          throw new Error('Unsupported image format');
+        }
         return {
           id: uid(),
-          url: compressed || dataUrl,
+          url: finalUrl,
           caption,
           takenAt,
         };
@@ -745,8 +789,8 @@ export const api = {
   },
 
   exportBackup(): Promise<BackupPayload> {
-    return requestOrFallback('/api/backup/export', undefined, () => {
-      const store = loadStore();
+    return requestOrFallback('/api/backup/export', undefined, async () => {
+      const store = await readLocalStore();
       return {
         version: 1,
         exportedAt: new Date().toISOString(),
@@ -762,8 +806,8 @@ export const api = {
     return requestOrFallback(
       '/api/backup/import',
       { method: 'POST', body: JSON.stringify(payload) },
-      () => {
-        saveStore({
+      async () => {
+        await writeLocalStore({
           companions: payload.companions ?? [],
           footprints: payload.footprints ?? [],
           trips: payload.trips ?? [],
@@ -778,8 +822,8 @@ export const api = {
     return requestOrFallback(
       `/api/wishes${includeFulfilled ? '?includeFulfilled=true' : ''}`,
       undefined,
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         return includeFulfilled
           ? store.wishes
           : store.wishes.filter((w) => !w.fulfilledFootprintId);
@@ -788,8 +832,8 @@ export const api = {
   },
 
   getWishStats(): Promise<{ totalCount: number; unfulfilledCount: number }> {
-    return requestOrFallback('/api/wishes/stats', undefined, () => {
-      const store = loadStore();
+    return requestOrFallback('/api/wishes/stats', undefined, async () => {
+      const store = await readLocalStore();
       const unfulfilled = store.wishes.filter((w) => !w.fulfilledFootprintId).length;
       return {
         totalCount: store.wishes.length,
@@ -815,7 +859,7 @@ export const api = {
             if (!enrichedInput.cityName) enrichedInput.cityName = enriched.geo.cityName;
           }
         }
-        const store = loadStore();
+        const store = await readLocalStore();
         return localCreateWish(store, enrichedInput);
       }
     );
@@ -825,8 +869,8 @@ export const api = {
     return requestOrFallback(
       `/api/wishes/${id}`,
       { method: 'PATCH', body: JSON.stringify(patch) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const idx = store.wishes.findIndex((w) => w.id === id);
         if (idx === -1) throw new Error('Wish not found');
         const prev = store.wishes[idx];
@@ -840,23 +884,26 @@ export const api = {
           cityName: patch.cityName ?? prev.cityName,
           category: patch.category ?? prev.category,
           note: patch.note !== undefined ? patch.note : prev.note,
+          updatedAt: new Date().toISOString(),
         };
         store.wishes[idx] = updated;
-        saveStore(store);
+        await writeLocalStore(store);
         return updated;
       }
     );
   },
 
   deleteWish(id: string): Promise<void> {
-    const cleanLocal = () => {
-      const store = loadStore();
+    const cleanLocal = async () => {
+      const store = await readLocalStore();
       store.wishes = store.wishes.filter((w) => w.id !== id);
-      saveStore(store);
+      await writeLocalStore(store);
       return { ok: true };
     };
     return requestOrFallback(`/api/wishes/${id}`, { method: 'DELETE' }, cleanLocal).then(
-      () => undefined
+      async () => {
+        await cleanLocal();
+      }
     );
   },
 
@@ -864,12 +911,13 @@ export const api = {
     return requestOrFallback(
       `/api/wishes/${wishId}/fulfill`,
       { method: 'POST', body: JSON.stringify({ footprintId }) },
-      () => {
-        const store = loadStore();
+      async () => {
+        const store = await readLocalStore();
         const wish = store.wishes.find((w) => w.id === wishId);
         if (!wish) throw new Error('Wish not found');
         wish.fulfilledFootprintId = footprintId;
-        saveStore(store);
+        wish.updatedAt = new Date().toISOString();
+        await writeLocalStore(store);
         return wish;
       }
     );

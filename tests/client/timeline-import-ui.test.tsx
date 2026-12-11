@@ -91,4 +91,86 @@ describe('TimelineImportModal', () => {
       expect(mockOnImportSuccess).toHaveBeenCalled();
     });
   });
+
+  it('displays existing imported trails and supports deleting an individual trail', () => {
+    const onDeleteTrail = vi.fn();
+    render(
+      <TimelineImportModal
+        isOpen={true}
+        onClose={() => {}}
+        onImportSuccess={() => {}}
+        trails={[
+          {
+            id: 'trail-1',
+            title: '環島東海岸段',
+            points: [
+              { lat: 23.97, lng: 121.6 },
+              { lat: 22.75, lng: 121.15 },
+            ],
+            distanceKm: 168.4,
+            source: 'gpx',
+            createdAt: '2026-10-01T00:00:00Z',
+          },
+        ]}
+        onDeleteTrail={onDeleteTrail}
+      />
+    );
+
+    expect(screen.getByText('環島東海岸段')).toBeInTheDocument();
+    expect(screen.getAllByText(/168\.4\s*km/i).length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole('button', { name: /刪除軌跡 環島東海岸段/i }));
+    expect(onDeleteTrail).toHaveBeenCalledWith('trail-1');
+  });
+
+  it('resets clear-all confirmation state when modal closes and reopens', () => {
+    const sampleTrails = [
+      {
+        id: 'trail-1',
+        title: '玉山主峰軌跡',
+        points: [
+          { lat: 23.47, lng: 120.95 },
+          { lat: 23.48, lng: 120.96 },
+        ],
+        distanceKm: 10.9,
+        source: 'gpx' as const,
+        createdAt: '2026-10-01T00:00:00Z',
+      },
+    ];
+
+    const { rerender } = render(
+      <TimelineImportModal
+        isOpen={true}
+        onClose={() => {}}
+        onImportSuccess={() => {}}
+        trails={sampleTrails}
+        onClearTrails={() => {}}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /清空全部軌跡/i }));
+    expect(screen.getByRole('button', { name: /確定清空/i })).toBeInTheDocument();
+
+    rerender(
+      <TimelineImportModal
+        isOpen={false}
+        onClose={() => {}}
+        onImportSuccess={() => {}}
+        trails={sampleTrails}
+        onClearTrails={() => {}}
+      />
+    );
+    rerender(
+      <TimelineImportModal
+        isOpen={true}
+        onClose={() => {}}
+        onImportSuccess={() => {}}
+        trails={sampleTrails}
+        onClearTrails={() => {}}
+      />
+    );
+
+    expect(screen.queryByRole('button', { name: /確定清空/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /清空全部軌跡/i })).toBeInTheDocument();
+  });
 });
