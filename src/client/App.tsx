@@ -1120,13 +1120,13 @@ export function App(): React.ReactElement {
         />
       )}
       <div
-        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 max-w-[calc(100vw-1.5rem)]"
+        className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40 flex items-center justify-between sm:justify-center gap-3 sm:gap-4 pointer-events-none"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         {/* Icon-Only Sliding-Pill Glass Segmented Control */}
         <nav
           aria-label="主要導覽切換"
-          className="liquid-glass relative grid grid-cols-3 p-1 rounded-full w-[192px] sm:w-[216px]"
+          className="liquid-glass pointer-events-auto relative grid grid-cols-3 p-1 rounded-full w-[196px] sm:w-[216px]"
         >
           {/* Smooth Sliding Liquid Glass Pill */}
           <span
@@ -1184,9 +1184,9 @@ export function App(): React.ReactElement {
         </nav>
 
         {/* Independent Floating Liquid Glass "+" Orb + Popover */}
-        <div className="relative">
+        <div className="relative pointer-events-auto">
           <div
-            className={`absolute right-0 bottom-15 w-44 liquid-glass rounded-2xl p-1.5 space-y-1 origin-bottom-right transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+            className={`absolute right-0 bottom-[68px] w-44 liquid-glass rounded-2xl p-1.5 space-y-1 origin-bottom-right transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
               quickAddOpen
                 ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
                 : 'opacity-0 scale-90 translate-y-2 pointer-events-none'
@@ -1243,10 +1243,10 @@ export function App(): React.ReactElement {
             onClick={() => setQuickAddOpen((v) => !v)}
             aria-label={quickAddOpen ? '關閉快速新增選單' : '開啟快速新增選單'}
             aria-expanded={quickAddOpen}
-            className="liquid-glass-orb w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+            className="liquid-glass-orb w-14 h-14 rounded-full flex items-center justify-center cursor-pointer"
           >
             <Plus
-              className={`w-5 h-5 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+              className={`w-6 h-6 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                 quickAddOpen ? 'rotate-45' : 'rotate-0'
               }`}
             />
