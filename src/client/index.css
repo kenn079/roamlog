@@ -349,6 +349,13 @@
   color: var(--ink-soft) !important;
 }
 
+/* Lift bottom-right zoom/compass controls above the mobile floating '+' orb */
+@media (max-width: 639px) {
+  .maplibregl-ctrl-bottom-right .maplibregl-ctrl-group {
+    margin-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
+  }
+}
+
 /* ── Background ambient effects (Dark mode shooting star) ────────────────────────────── */
 
 @keyframes star-twinkle {
