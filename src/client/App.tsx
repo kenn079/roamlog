@@ -6,7 +6,6 @@ import {
   Upload,
   Sun,
   Moon,
-  Settings,
   Sliders,
   X,
   Building2,
@@ -21,6 +20,10 @@ import {
   CloudFog,
   FileUp,
   Compass,
+  Menu,
+  Plus,
+  ImagePlus,
+  ChevronRight,
 } from 'lucide-react';
 import { api } from './lib/api';
 import { useTheme } from './lib/theme';
@@ -98,6 +101,7 @@ export function App(): React.ReactElement {
   const [trips, setTrips] = useState<Trip[]>([]);
   const [filter, setFilter] = useState<FootprintFilter>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [trails, setTrails] = useState<Trail[]>([]);
   const [fogEnabled, setFogEnabled] = useState<boolean>(() => {
     try {
@@ -588,86 +592,135 @@ export function App(): React.ReactElement {
     }
   }
 
-  const tabClass = (active: boolean) =>
-    `flex-1 md:flex-none flex items-center justify-center gap-1.5 px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition cursor-pointer ${
-      active ? 'bg-accent text-on-accent shadow-sm' : 'text-ink-soft hover:text-ink'
-    }`;
-
   return (
     <div className="min-h-screen bg-journal-canvas text-ink flex flex-col">
       <BackgroundEffects theme={theme} />
 
-      {/* Top Navigation Bar */}
+      {/* Minimalist Top Bar */}
       <header
-        className="sticky top-0 z-30 bg-canvas/90 backdrop-blur-md border-b border-line px-2.5 sm:px-6 pb-2 sm:pb-2.5"
+        className="sticky top-0 z-30 bg-canvas/80 backdrop-blur-xl border-b border-line/60 px-3 sm:px-6 pb-2 sm:pb-2.5"
         style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
       >
-        <div className="max-w-7xl mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-2 md:gap-3">
-          {/* Brand */}
-          <div className="order-1 flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">
-            <TentMark className="w-7 h-7 sm:w-9 sm:h-9 shrink-0 shadow-xs" />
-            <div className="min-w-0">
-              <h1 className="font-display text-sm sm:text-lg leading-tight text-ink flex items-center gap-1 sm:gap-1.5 font-extrabold whitespace-nowrap">
-                RoamLog <span className="text-accent text-[10px] sm:text-xs">▲</span>
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
+          {/* Left: Menu Trigger + Brand */}
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen((v) => !v)}
+              aria-label="選單與偏好與資料設定"
+              title="開啟選單與設定"
+              className={`liquid-glass w-9 h-9 rounded-full flex items-center justify-center transition cursor-pointer shrink-0 ${
+                settingsOpen ? 'text-accent' : 'text-ink-soft hover:text-ink'
+              }`}
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-2 min-w-0">
+              <TentMark className="w-7 h-7 sm:w-8 sm:h-8 shrink-0 shadow-xs" />
+              <h1 className="font-display text-sm sm:text-base leading-tight text-ink flex items-center gap-1 font-extrabold whitespace-nowrap">
+                RoamLog
               </h1>
-              <p className="text-[10px] sm:text-[11px] text-ink-faint hidden lg:block">
-                點亮世界地圖 × 拍立得手帳 × 旅程日誌
-              </p>
             </div>
           </div>
 
-          {/* Mode Switcher (full-width second row on mobile, centered on md+) */}
-          <nav className="order-3 md:order-2 w-full md:w-auto flex items-center bg-surface-2/80 border border-line rounded-full p-0.5 sm:p-1 shadow-xs">
-            <button type="button" onClick={() => setActiveTab('world')} className={tabClass(activeTab === 'world')}>
-              <MapIcon className="w-3.5 h-3.5 shrink-0" />
-              <span>世界足跡庫</span>
-            </button>
-
-            <button type="button" onClick={() => setActiveTab('trips')} className={tabClass(activeTab === 'trips')}>
-              <Tent className="w-3.5 h-3.5 shrink-0" />
-              <span>我的旅程本 ({trips.length})</span>
-            </button>
-          </nav>
-
-          {/* Action Pills & Controls */}
-          <div className="order-2 md:order-3 flex items-center gap-0.5 sm:gap-1.5 relative shrink-0">
-            {firebaseUser ? (
-              <button
-                type="button"
-                onClick={() => setFirebaseSyncModalOpen(true)}
-                className={`flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
-                  syncStatus === 'syncing'
-                    ? 'bg-accent/15 text-accent border border-accent/30'
+          {/* Right: Subtle Cloud Status + Theme Toggle */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setFirebaseSyncModalOpen(true)}
+              className={`liquid-glass h-9 px-2.5 sm:px-3 rounded-full flex items-center gap-1.5 text-xs font-semibold transition cursor-pointer ${
+                firebaseUser
+                  ? syncStatus === 'syncing'
+                    ? 'text-accent'
                     : syncStatus === 'error'
-                    ? 'bg-red-500/15 text-red-500 border border-red-500/30'
-                    : 'bg-moss/15 text-moss border border-moss/30'
-                }`}
-                title={`Google 雲端同步 (${firebaseUser.email || '已連結'}) - 最後同步: ${lastSyncTime || '剛剛'}`}
-              >
-                {syncStatus === 'syncing' ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : syncStatus === 'error' ? (
-                  <AlertCircle className="w-3.5 h-3.5" />
-                ) : (
-                  <Cloud className="w-3.5 h-3.5" />
-                )}
-                <span className="hidden lg:inline">
-                  {syncStatus === 'syncing' ? '同步中' : syncStatus === 'error' ? '同步異常' : '已同步'}
-                </span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => setFirebaseSyncModalOpen(true)}
-                className="flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-full text-xs font-semibold bg-surface-2 hover:bg-surface border border-line text-ink-soft hover:text-ink transition cursor-pointer"
-                title="登入 Google 帳號無縫同步"
-              >
-                <Cloud className="w-3.5 h-3.5 text-accent" />
-                <span className="hidden lg:inline">登入同步</span>
-              </button>
-            )}
+                    ? 'text-red-500'
+                    : 'text-moss'
+                  : 'text-ink-soft hover:text-ink'
+              }`}
+              title={
+                firebaseUser
+                  ? `Google 雲端同步 (${firebaseUser.email || '已連結'}) - 最後同步: ${lastSyncTime || '剛剛'}`
+                  : '登入 Google 帳號無縫同步'
+              }
+            >
+              {firebaseUser && syncStatus === 'syncing' ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : firebaseUser && syncStatus === 'error' ? (
+                <AlertCircle className="w-3.5 h-3.5" />
+              ) : (
+                <Cloud className={`w-3.5 h-3.5 ${firebaseUser ? '' : 'text-accent'}`} />
+              )}
+              <span className="hidden sm:inline">
+                {firebaseUser
+                  ? syncStatus === 'syncing'
+                    ? '同步中'
+                    : syncStatus === 'error'
+                    ? '異常'
+                    : '已同步'
+                  : '同步'}
+              </span>
+            </button>
 
-            {/* Fog Toggle */}
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'light' ? '切換深色模式' : '切換明亮模式'}
+              title={theme === 'light' ? '切換深色模式' : '切換明亮模式'}
+              className="liquid-glass w-9 h-9 rounded-full flex items-center justify-center text-ink-soft hover:text-ink transition cursor-pointer"
+            >
+              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-sun" />}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Left Slide-Out Liquid Glass Drawer */}
+      {settingsOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-overlay/50 backdrop-blur-[2px] transition-opacity"
+          onClick={() => setSettingsOpen(false)}
+        />
+      )}
+      <aside
+        aria-label="工具與設定側邊欄"
+        className={`fixed top-0 left-0 bottom-0 z-50 w-[min(320px,86vw)] liquid-glass border-r border-line/70 flex flex-col transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+          settingsOpen
+            ? 'translate-x-0 pointer-events-auto'
+            : '-translate-x-full pointer-events-none'
+        }`}
+        style={{
+          paddingTop: 'max(0.75rem, env(safe-area-inset-top))',
+          paddingBottom: 'max(1rem, env(safe-area-inset-bottom))',
+        }}
+      >
+        {/* Drawer Header */}
+        <div className="px-4 pb-3 border-b border-line/70 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5">
+            <TentMark className="w-8 h-8 shrink-0" />
+            <div>
+              <div className="font-display text-sm font-extrabold text-ink leading-tight">RoamLog</div>
+              <div className="text-[11px] text-ink-faint">探索工具與系統設定</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(false)}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-ink-faint hover:text-ink hover:bg-surface-2/80 transition cursor-pointer"
+            aria-label="關閉設定"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Drawer Scrollable Body */}
+        <div className="flex-1 overflow-y-auto px-4 py-4 space-y-5">
+          {/* Group 1: Exploration Tools (always mounted for smooth transitions & quick access) */}
+          <div className="space-y-2">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-ink-faint px-1">
+              探索工具
+            </div>
+
             <button
               type="button"
               data-testid="fog-toggle-btn"
@@ -682,275 +735,266 @@ export function App(): React.ReactElement {
                 });
               }}
               aria-label={fogEnabled ? '關閉迷霧探索' : '開啟迷霧探索'}
-              title={fogEnabled ? '迷霧探索：開啟' : '迷霧探索：關閉'}
-              className={`btn-ghost p-1.5 sm:p-2 rounded-full flex items-center justify-center transition cursor-pointer ${
-                fogEnabled ? 'text-accent bg-accent/15' : 'text-ink-faint'
-              }`}
+              className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-surface-2/65 hover:bg-surface-2 border border-line/70 transition cursor-pointer text-left"
             >
-              <CloudFog className="w-4 h-4" />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 ${
+                    fogEnabled ? 'bg-accent/15 text-accent' : 'bg-surface text-ink-faint'
+                  }`}
+                >
+                  <CloudFog className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-ink">迷霧探索</div>
+                  <div className="text-[10px] text-ink-faint truncate">
+                    {fogEnabled ? '已開啟未探索區域迷霧' : '目前顯示完整地圖'}
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`w-10 h-6 rounded-full p-0.5 transition-colors shrink-0 flex items-center ${
+                  fogEnabled ? 'bg-accent justify-end' : 'bg-line justify-start'
+                }`}
+              >
+                <span className="w-5 h-5 rounded-full bg-white shadow-xs block" />
+              </span>
             </button>
 
-            {/* Timeline Import */}
             <button
               type="button"
               data-testid="timeline-import-btn"
-              onClick={() => setTimelineImportOpen(true)}
+              onClick={() => {
+                setSettingsOpen(false);
+                setTimelineImportOpen(true);
+              }}
               aria-label="匯入時間軸軌跡"
-              title="匯入 Google 時間軸 (Records.json) / GPX"
-              className="btn-ghost p-1.5 sm:p-2 rounded-full flex items-center justify-center text-ink-soft hover:text-accent transition cursor-pointer"
+              className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-surface-2/65 hover:bg-surface-2 border border-line/70 transition cursor-pointer text-left"
             >
-              <FileUp className="w-4 h-4" />
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-moss/15 text-moss flex items-center justify-center shrink-0">
+                  <FileUp className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-ink">匯入時間軸 / GPX</div>
+                  <div className="text-[10px] text-ink-faint truncate">Google 時間軸與軌跡檔</div>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-ink-faint shrink-0" />
             </button>
 
-            {/* Stamp Cabinet */}
             <button
               type="button"
               data-testid="stamp-cabinet-btn"
-              onClick={() => setStampCabinetOpen(true)}
+              onClick={() => {
+                setSettingsOpen(false);
+                setStampCabinetOpen(true);
+              }}
               aria-label="旅行手帳印章館"
-              title="旅行手帳印章館"
-              className="btn-ghost p-1.5 sm:p-2 rounded-full flex items-center justify-center text-ink-soft hover:text-accent transition cursor-pointer"
+              className="w-full flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl bg-surface-2/65 hover:bg-surface-2 border border-line/70 transition cursor-pointer text-left"
             >
-              <Award className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={theme === 'light' ? '切換深色模式' : '切換明亮模式'}
-              title={theme === 'light' ? '切換深色模式' : '切換明亮模式'}
-              className="btn-ghost p-1.5 sm:p-2 rounded-full"
-            >
-              {theme === 'light' ? <Moon className="w-4 h-4" /> : <Sun className="w-4 h-4 text-sun" />}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSettingsOpen((v) => !v)}
-              aria-label="偏好與資料設定"
-              title="系統設定"
-              className={`btn-ghost p-1.5 sm:p-2 rounded-full ${settingsOpen ? 'bg-surface-2 text-accent' : ''}`}
-            >
-              <Settings className="w-4 h-4" />
-            </button>
-
-            {/* Settings Popover */}
-            {settingsOpen && (
-              <>
-                <div
-                  className="fixed inset-0 z-40"
-                  onClick={() => setSettingsOpen(false)}
-                />
-                <div className="absolute right-0 top-10 sm:top-11 z-50 w-72 sm:w-80 max-w-[calc(100vw-1.25rem)] max-h-[80vh] overflow-y-auto panel p-4 shadow-soft space-y-4 border border-line bg-surface">
-                <div className="flex items-center justify-between border-b border-line pb-2.5">
-                  <div className="flex items-center gap-2 font-display text-sm font-bold text-ink">
-                    <Sliders className="w-4 h-4 text-accent" />
-                    <span>偏好與資料設定</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSettingsOpen(false)}
-                    className="p-1 rounded-full text-ink-faint hover:text-ink hover:bg-surface-2 transition cursor-pointer"
-                    aria-label="關閉設定"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                {/* Section 1: 地圖點亮範圍 */}
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-bold text-ink flex items-center gap-1.5">
-                      <Compass className="w-4 h-4 text-accent" />
-                      地圖點亮範圍
-                    </label>
-                    <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-accent border border-accent/20">
-                      {illuminationMode === 'city' ? '城市生活圈' : '完整國境版圖'}
-                    </span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-surface-2 border border-line rounded-xl">
-                    <button
-                      type="button"
-                      data-testid="illumination-mode-city"
-                      onClick={() => handleIlluminationModeChange('city')}
-                      className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        illuminationMode === 'city'
-                          ? 'bg-accent text-on-accent shadow-xs ring-1 ring-accent/30'
-                          : 'text-ink-soft hover:text-ink hover:bg-surface/50'
-                      }`}
-                    >
-                      <Building2 className="w-3.5 h-3.5" />
-                      <span>僅限城市</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="illumination-mode-country"
-                      onClick={() => handleIlluminationModeChange('country')}
-                      className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                        illuminationMode === 'country'
-                          ? 'bg-accent text-on-accent shadow-xs ring-1 ring-accent/30'
-                          : 'text-ink-soft hover:text-ink hover:bg-surface/50'
-                      }`}
-                    >
-                      <Globe className="w-3.5 h-3.5" />
-                      <span>整個國家</span>
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">
-                    {illuminationMode === 'city'
-                      ? '僅點亮地標所在城市的生活圈光暈，不擴及全境。'
-                      : '點亮已造訪地標所屬的完整國家地圖版圖。'}
-                  </p>
-                </div>
-
-                {/* Section 2: 心願地點顯示 */}
-                <div className="space-y-2 border-t border-line pt-3">
-                  <label className="text-xs font-semibold text-ink-soft block">
-                    心願地點圖釘
-                  </label>
-                  <div className="grid grid-cols-2 gap-1.5 p-1 bg-surface-2 border border-line rounded-xl">
-                    <button
-                      type="button"
-                      onClick={() => handleShowWishesChange(true)}
-                      className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        showWishes
-                          ? 'bg-sun text-paper-ink font-bold shadow-xs'
-                          : 'text-ink-soft hover:text-ink'
-                      }`}
-                    >
-                      <Star className="w-3.5 h-3.5 fill-current" />
-                      <span>顯示心願</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleShowWishesChange(false)}
-                      className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                        !showWishes
-                          ? 'bg-accent text-on-accent shadow-xs'
-                          : 'text-ink-soft hover:text-ink'
-                      }`}
-                    >
-                      <EyeOff className="w-3.5 h-3.5" />
-                      <span>暫時隱藏</span>
-                    </button>
-                  </div>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">
-                    {showWishes
-                      ? '在地圖上以金色星標顯示待訪的心願地點。'
-                      : '僅顯示已解鎖足跡，暫時隱藏心願星標。'}
-                  </p>
-                </div>
-
-                {/* Section 2.5: Google 雲端雙向同步 */}
-                <div className="space-y-2 border-t border-line pt-3">
-                  <div className="flex items-center justify-between">
-                    <label className="text-xs font-semibold text-ink-soft block">
-                      Google 雲端雙向同步
-                    </label>
-                    {firebaseUser && (
-                      <span className="text-[10px] text-moss font-semibold flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" />
-                        已連線
-                      </span>
-                    )}
-                  </div>
-
-                  {firebaseUser ? (
-                    <div className="p-2.5 bg-surface-2 border border-line rounded-xl space-y-2">
-                      <div className="text-[11px] text-ink font-semibold truncate">
-                        {firebaseUser.email}
-                      </div>
-                      <div className="text-[10px] text-ink-faint">
-                        最後同步：{lastSyncTime || '剛剛'}
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            runSync();
-                            setSettingsOpen(false);
-                          }}
-                          disabled={syncStatus === 'syncing'}
-                          className="btn-primary py-1.5 px-2 text-xs flex items-center justify-center gap-1"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
-                          <span>立即同步</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSettingsOpen(false);
-                            setFirebaseSyncModalOpen(true);
-                          }}
-                          className="btn-soft py-1.5 px-2 text-xs flex items-center justify-center gap-1"
-                        >
-                          <span>管理帳號</span>
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSettingsOpen(false);
-                        setFirebaseSyncModalOpen(true);
-                      }}
-                      className="btn-soft w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 text-accent"
-                    >
-                      <Cloud className="w-3.5 h-3.5" />
-                      <span>以 Google 帳號一鍵登入</span>
-                    </button>
-                  )}
-                  <p className="text-[11px] text-ink-faint leading-relaxed">
-                    透過 Google Firebase 即時同步，手機打卡電腦秒級更新。
-                  </p>
-                </div>
-
-                {/* Section 3: 資料備份與還原 */}
-                <div className="space-y-2 border-t border-line pt-3">
-                  <label className="text-xs font-semibold text-ink-soft block">
-                    資料備份與還原
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        handleExportBackup();
-                        setSettingsOpen(false);
-                      }}
-                      className="btn-soft w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5"
-                    >
-                      <Download className="w-3.5 h-3.5 text-moss" />
-                      <span>匯出備份</span>
-                    </button>
-
-                    <label className="btn-soft w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer">
-                      <Upload className="w-3.5 h-3.5 text-accent" />
-                      <span>還原備份</span>
-                      <input
-                        type="file"
-                        accept="application/json"
-                        onChange={(e) => {
-                          handleImportBackup(e);
-                          setSettingsOpen(false);
-                        }}
-                        className="hidden"
-                      />
-                    </label>
-                  </div>
-                  <p className="text-[11px] text-ink-faint leading-relaxed">
-                    足跡、旅程與旅伴資料皆保存在本地，隨時可匯出 JSON 備份檔。
-                  </p>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="w-8 h-8 rounded-xl bg-sun/15 text-sun flex items-center justify-center shrink-0">
+                  <Award className="w-4 h-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-ink">印章成就館</div>
+                  <div className="text-[10px] text-ink-faint truncate">檢視已解鎖旅行徽章</div>
                 </div>
               </div>
-            </>
-          )}
+              <ChevronRight className="w-4 h-4 text-ink-faint shrink-0" />
+            </button>
           </div>
+
+          {/* Group 2: Preferences & Data Settings (mounted when drawer is open) */}
+          {settingsOpen && (
+            <div className="space-y-4 border-t border-line/70 pt-4">
+              <div className="flex items-center gap-2 font-display text-xs font-bold text-ink-soft px-1">
+                <Sliders className="w-3.5 h-3.5 text-accent" />
+                <span>偏好與資料設定</span>
+              </div>
+
+              {/* Section 1: 地圖點亮範圍 */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-ink flex items-center gap-1.5">
+                    <Compass className="w-4 h-4 text-accent" />
+                    地圖點亮範圍
+                  </label>
+                  <span className="text-[10px] font-mono font-semibold px-2 py-0.5 rounded-full bg-amber-500/10 text-accent border border-accent/20">
+                    {illuminationMode === 'city' ? '城市生活圈' : '完整國境版圖'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-surface-2/80 border border-line rounded-xl">
+                  <button
+                    type="button"
+                    data-testid="illumination-mode-city"
+                    onClick={() => handleIlluminationModeChange('city')}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      illuminationMode === 'city'
+                        ? 'bg-accent text-on-accent shadow-xs ring-1 ring-accent/30'
+                        : 'text-ink-soft hover:text-ink hover:bg-surface/50'
+                    }`}
+                  >
+                    <Building2 className="w-3.5 h-3.5" />
+                    <span>僅限城市</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="illumination-mode-country"
+                    onClick={() => handleIlluminationModeChange('country')}
+                    className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      illuminationMode === 'country'
+                        ? 'bg-accent text-on-accent shadow-xs ring-1 ring-accent/30'
+                        : 'text-ink-soft hover:text-ink hover:bg-surface/50'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>整個國家</span>
+                  </button>
+                </div>
+                <p className="text-[11px] text-ink-faint leading-relaxed">
+                  {illuminationMode === 'city'
+                    ? '僅點亮地標所在城市的生活圈光暈，不擴及全境。'
+                    : '點亮已造訪地標所屬的完整國家地圖版圖。'}
+                </p>
+              </div>
+
+              {/* Section 2: 心願地點顯示 */}
+              <div className="space-y-2 border-t border-line/70 pt-3">
+                <label className="text-xs font-semibold text-ink-soft block">
+                  心願地點圖釘
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 p-1 bg-surface-2/80 border border-line rounded-xl">
+                  <button
+                    type="button"
+                    onClick={() => handleShowWishesChange(true)}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      showWishes
+                        ? 'bg-sun text-paper-ink font-bold shadow-xs'
+                        : 'text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    <Star className="w-3.5 h-3.5 fill-current" />
+                    <span>顯示心願</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleShowWishesChange(false)}
+                    className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                      !showWishes
+                        ? 'bg-accent text-on-accent shadow-xs'
+                        : 'text-ink-soft hover:text-ink'
+                    }`}
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>暫時隱藏</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Section 2.5: Google 雲端雙向同步 */}
+              <div className="space-y-2 border-t border-line/70 pt-3">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-semibold text-ink-soft block">
+                    Google 雲端雙向同步
+                  </label>
+                  {firebaseUser && (
+                    <span className="text-[10px] text-moss font-semibold flex items-center gap-1">
+                      <CheckCircle2 className="w-3 h-3" />
+                      已連線
+                    </span>
+                  )}
+                </div>
+
+                {firebaseUser ? (
+                  <div className="p-2.5 bg-surface-2/80 border border-line rounded-xl space-y-2">
+                    <div className="text-[11px] text-ink font-semibold truncate">
+                      {firebaseUser.email}
+                    </div>
+                    <div className="text-[10px] text-ink-faint">
+                      最後同步：{lastSyncTime || '剛剛'}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          runSync();
+                          setSettingsOpen(false);
+                        }}
+                        disabled={syncStatus === 'syncing'}
+                        className="btn-primary py-1.5 px-2 text-xs flex items-center justify-center gap-1"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${syncStatus === 'syncing' ? 'animate-spin' : ''}`} />
+                        <span>立即同步</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingsOpen(false);
+                          setFirebaseSyncModalOpen(true);
+                        }}
+                        className="btn-soft py-1.5 px-2 text-xs flex items-center justify-center gap-1"
+                      >
+                        <span>管理帳號</span>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSettingsOpen(false);
+                      setFirebaseSyncModalOpen(true);
+                    }}
+                    className="btn-soft w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 text-accent"
+                  >
+                    <Cloud className="w-3.5 h-3.5" />
+                    <span>以 Google 帳號一鍵登入</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Section 3: 資料備份與還原 */}
+              <div className="space-y-2 border-t border-line/70 pt-3">
+                <label className="text-xs font-semibold text-ink-soft block">
+                  資料備份與還原
+                </label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleExportBackup();
+                      setSettingsOpen(false);
+                    }}
+                    className="btn-soft w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5"
+                  >
+                    <Download className="w-3.5 h-3.5 text-moss" />
+                    <span>匯出備份</span>
+                  </button>
+
+                  <label className="btn-soft w-full py-2 px-3 text-xs flex items-center justify-center gap-1.5 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-accent" />
+                    <span>還原備份</span>
+                    <input
+                      type="file"
+                      accept="application/json"
+                      onChange={(e) => {
+                        handleImportBackup(e);
+                        setSettingsOpen(false);
+                      }}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
-      </header>
+      </aside>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 py-3 sm:py-5 space-y-3 sm:space-y-5 flex flex-col">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-4 pb-24 sm:pb-28 space-y-2.5 sm:space-y-4 flex flex-col">
         {activeTab === 'world' ? (
           <>
             <StatsBar
@@ -1032,6 +1076,134 @@ export function App(): React.ReactElement {
           />
         )}
       </main>
+
+      {/* iOS Liquid Glass Floating Bottom Dock */}
+      {quickAddOpen && (
+        <div
+          className="fixed inset-0 z-30"
+          onClick={() => setQuickAddOpen(false)}
+        />
+      )}
+      <div
+        className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 max-w-[calc(100vw-1.5rem)]"
+        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+      >
+        {/* Sliding-Pill Glass Segmented Control */}
+        <nav
+          aria-label="主要導覽切換"
+          className="liquid-glass relative grid grid-cols-2 p-1 rounded-full w-[236px] sm:w-[264px]"
+        >
+          {/* Smooth Sliding Liquid Glass Pill */}
+          <span
+            aria-hidden="true"
+            className="liquid-glass-pill absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full pointer-events-none"
+            style={{
+              transform: activeTab === 'world' ? 'translateX(0%)' : 'translateX(100%)',
+            }}
+          />
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('world');
+              setQuickAddOpen(false);
+            }}
+            className={`relative z-10 flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs font-bold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+              activeTab === 'world' ? 'text-accent' : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            <MapIcon className="w-3.5 h-3.5 shrink-0" />
+            <span>世界足跡</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('trips');
+              setQuickAddOpen(false);
+            }}
+            className={`relative z-10 flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs font-bold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+              activeTab === 'trips' ? 'text-accent' : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            <Tent className="w-3.5 h-3.5 shrink-0" />
+            <span>旅程本</span>
+            {trips.length > 0 && (
+              <span className="text-[10px] opacity-75">({trips.length})</span>
+            )}
+          </button>
+        </nav>
+
+        {/* Independent Floating Liquid Glass "+" Orb + Popover */}
+        <div className="relative">
+          <div
+            className={`absolute right-0 bottom-15 w-44 liquid-glass rounded-2xl p-1.5 space-y-1 origin-bottom-right transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+              quickAddOpen
+                ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
+                : 'opacity-0 scale-90 translate-y-2 pointer-events-none'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setQuickAddOpen(false);
+                setFulfillingWish(null);
+                setCheckInCoords(null);
+                setPreselectedTripDay(null);
+                setCheckInOpen(true);
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-accent/15 text-ink text-xs font-bold transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-accent/15 text-accent flex items-center justify-center shrink-0">
+                <Plus className="w-4 h-4" />
+              </span>
+              <span>打卡踩點</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuickAddOpen(false);
+                setRetroImportOpen(true);
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-moss/15 text-ink text-xs font-bold transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-moss/15 text-moss flex items-center justify-center shrink-0">
+                <ImagePlus className="w-4 h-4" />
+              </span>
+              <span>舊照補登</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuickAddOpen(false);
+                setWishModalOpen(true);
+              }}
+              className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl hover:bg-sun/15 text-ink text-xs font-bold transition cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-full bg-sun/15 text-sun flex items-center justify-center shrink-0">
+                <Star className="w-4 h-4 fill-sun/50" />
+              </span>
+              <span>新增心願</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setQuickAddOpen((v) => !v)}
+            aria-label={quickAddOpen ? '關閉快速新增選單' : '開啟快速新增選單'}
+            aria-expanded={quickAddOpen}
+            className="liquid-glass-orb w-12 h-12 rounded-full flex items-center justify-center text-white cursor-pointer"
+          >
+            <Plus
+              className={`w-5 h-5 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+                quickAddOpen ? 'rotate-45' : 'rotate-0'
+              }`}
+            />
+          </button>
+        </div>
+      </div>
 
       {/* Modals */}
       {selectedWish && (

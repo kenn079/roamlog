@@ -944,7 +944,7 @@ export function WorldMapView({
 
   return (
     <div className="relative w-full flex-1 flex flex-col">
-      <div className="relative w-full h-[360px] sm:h-[480px] lg:h-[520px] rounded-2xl sm:rounded-3xl overflow-hidden border border-line shadow-soft">
+      <div className="relative w-full h-[58vh] min-h-[380px] sm:h-[540px] lg:h-[580px] rounded-2xl sm:rounded-3xl overflow-hidden border border-line shadow-soft">
         {!webglError && (
           <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
             <button
@@ -984,7 +984,7 @@ export function WorldMapView({
             style={{
               width: '100%',
               height: '100%',
-              minHeight: '360px',
+              minHeight: '380px',
               filter:
                 theme === 'dark'
                   ? 'sepia(0.32) saturate(0.85) brightness(0.95)'

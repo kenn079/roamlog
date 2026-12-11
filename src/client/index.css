@@ -252,6 +252,67 @@
     color: var(--paper-ink);
     box-shadow: 0 6px 18px -10px rgb(0 0 0 / 0.45);
   }
+
+  /* ── iOS-inspired Liquid Glass surfaces & sliding pill ── */
+  .liquid-glass {
+    background: color-mix(in srgb, var(--surface) 70%, transparent);
+    backdrop-filter: blur(22px) saturate(180%);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid color-mix(in srgb, #ffffff 48%, var(--line));
+    box-shadow:
+      0 10px 30px -8px rgba(47, 42, 36, 0.16),
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.65),
+      inset 0 -1px 1px rgba(47, 42, 36, 0.04);
+  }
+  [data-theme="dark"] .liquid-glass {
+    background: rgba(18, 26, 44, 0.64);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    box-shadow:
+      0 14px 36px -8px rgba(0, 0, 0, 0.55),
+      inset 0 1px 0.5px rgba(255, 255, 255, 0.18),
+      inset 0 -1px 1px rgba(0, 0, 0, 0.35);
+  }
+
+  .liquid-glass-pill {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.92) 0%,
+      rgba(255, 255, 255, 0.62) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.8);
+    box-shadow:
+      0 4px 14px -3px rgba(47, 42, 36, 0.14),
+      inset 0 1px 0 rgba(255, 255, 255, 0.95);
+    transition: transform 0.36s cubic-bezier(0.32, 0.72, 0, 1);
+    will-change: transform;
+  }
+  [data-theme="dark"] .liquid-glass-pill {
+    background: linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.22) 0%,
+      rgba(255, 255, 255, 0.09) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    box-shadow:
+      0 4px 16px -3px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  }
+
+  .liquid-glass-orb {
+    background: linear-gradient(
+      145deg,
+      color-mix(in srgb, var(--accent) 92%, #ffffff 8%) 0%,
+      color-mix(in srgb, var(--accent-hover) 95%, #000000 5%) 100%
+    );
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    box-shadow:
+      0 10px 26px -6px color-mix(in srgb, var(--accent) 55%, transparent),
+      inset 0 1px 1px rgba(255, 255, 255, 0.5);
+    transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1), filter 0.2s ease;
+  }
+  .liquid-glass-orb:active {
+    transform: scale(0.92);
+  }
 }
 
 /* MapLibre controls blend with the theme */
