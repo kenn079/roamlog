@@ -51,7 +51,7 @@ export function StatsBar({
     <div className="space-y-2">
       {/* Slim Minimalist Stats & Filter Toggle Bar */}
       <div className="liquid-glass rounded-2xl px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-3 sm:gap-5 min-w-0 overflow-x-auto">
+        <div className="flex items-center gap-2.5 sm:gap-5 min-w-0 flex-wrap">
           <div className="flex items-center gap-1.5 shrink-0">
             <Tent className="w-3.5 h-3.5 text-accent shrink-0" />
             <span className="text-[11px] sm:text-xs font-medium text-ink-soft whitespace-nowrap">國家</span>
