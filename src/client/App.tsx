@@ -1186,7 +1186,7 @@ export function App(): React.ReactElement {
         {/* Independent Floating Liquid Glass "+" Orb + Popover */}
         <div className="relative pointer-events-auto">
           <div
-            className={`absolute right-0 bottom-[68px] w-44 liquid-glass rounded-2xl p-1.5 space-y-1 origin-bottom-right transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+            className={`absolute right-0 bottom-[76px] w-44 liquid-glass rounded-2xl p-1.5 space-y-1 origin-bottom-right transition-all duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] ${
               quickAddOpen
                 ? 'opacity-100 scale-100 translate-y-0 pointer-events-auto'
                 : 'opacity-0 scale-90 translate-y-2 pointer-events-none'
@@ -1243,10 +1243,10 @@ export function App(): React.ReactElement {
             onClick={() => setQuickAddOpen((v) => !v)}
             aria-label={quickAddOpen ? '關閉快速新增選單' : '開啟快速新增選單'}
             aria-expanded={quickAddOpen}
-            className="liquid-glass-orb w-14 h-14 rounded-full flex items-center justify-center cursor-pointer"
+            className="liquid-glass-orb w-16 h-16 rounded-full flex items-center justify-center cursor-pointer"
           >
             <Plus
-              className={`w-6 h-6 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
+              className={`w-7 h-7 transition-transform duration-300 ease-[cubic-bezier(0.32,0.72,0,1)] ${
                 quickAddOpen ? 'rotate-45' : 'rotate-0'
               }`}
             />
