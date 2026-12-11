@@ -564,12 +564,94 @@
   z-index: 50 !important;
 }
 
+@keyframes polaroid-deal-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 24px, 0) scale(0.92) rotate(calc(var(--card-tilt, 0deg) * 2.2));
+    filter: blur(2px);
+  }
+  65% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1.01) rotate(calc(var(--card-tilt, 0deg) * -0.55));
+    filter: blur(0);
+  }
+  85% {
+    transform: translate3d(0, 0, 0) scale(1) rotate(calc(var(--card-tilt, 0deg) * 1.15));
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1) rotate(var(--card-tilt, 0deg));
+    filter: blur(0);
+  }
+}
+
+.polaroid-deal-card {
+  opacity: 0;
+  transform-origin: 50% 4px;
+  transform: rotate(var(--card-tilt, 0deg));
+  animation: polaroid-deal-in 0.65s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes polaroid-clip-snap {
+  0% {
+    opacity: 0;
+    transform: translate3d(-50%, -6px, 0) scale(0.92);
+  }
+  70% {
+    opacity: 1;
+    transform: translate3d(-50%, 1px, 0) scale(1.02);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+.polaroid-clip {
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.32));
+}
+
+.polaroid-clip-anim {
+  opacity: 0;
+  animation: polaroid-clip-snap 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.gallery-cord-stroke {
+  stroke: color-mix(in srgb, var(--accent) 42%, var(--ink-faint) 40%);
+}
+[data-theme="dark"] .gallery-cord-stroke {
+  stroke: rgba(249, 155, 82, 0.38);
+}
+
+@keyframes view-fade-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.view-fade-in {
+  animation: view-fade-in 0.32s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .shooting-star-anim,
   .journal-pull-out-anim,
   .journal-put-away-anim,
   .page-turn-next-anim,
-  .page-turn-prev-anim {
+  .page-turn-prev-anim,
+  .polaroid-deal-card,
+  .polaroid-clip-anim,
+  .view-fade-in {
     animation: none !important;
+    opacity: 1 !important;
   }
 }

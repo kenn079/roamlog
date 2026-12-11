@@ -1,8 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { MapPin, Trash2, Tent, Search, ArrowUpDown, X, LocateFixed, Globe } from 'lucide-react';
-import { EmptyCamp, tiltFor } from './CampDecor';
+import { Tent, LocateFixed, Globe } from 'lucide-react';
+import { PolaroidGalleryView } from './PolaroidGalleryView';
 import type { Theme } from '../lib/theme';
 import type { Coordinates, Footprint, IlluminationMode, Wish, Trail } from '../../shared/types';
 import { generateFogMaskGeoJSON, getFogLayerStyle, generateFlightArcsGeoJSON, generateTrailsGeoJSON } from './FogLayer';
@@ -22,6 +22,7 @@ export interface WorldMapViewProps {
   onMapClick?: (coords: Coordinates) => void;
   trails?: Trail[];
   fogEnabled?: boolean;
+  showGallery?: boolean;
 }
 
 export interface VisitedCityGroup {
@@ -247,6 +248,7 @@ export function WorldMapView({
   onMapClick,
   trails = [],
   fogEnabled = true,
+  showGallery = true,
 }: WorldMapViewProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
@@ -256,30 +258,6 @@ export function WorldMapView({
 
   const [mapReady, setMapReady] = useState(false);
   const [webglError, setWebglError] = useState(false);
-  const [gallerySearch, setGallerySearch] = useState('');
-  const [gallerySort, setGallerySort] = useState<'visited-desc' | 'visited-asc' | 'rating-desc'>('visited-desc');
-  const [confirmDeleteFpId, setConfirmDeleteFpId] = useState<string | null>(null);
-
-  const displayedFootprints = useMemo(() => {
-    const q = gallerySearch.trim().toLowerCase();
-    const filtered = q
-      ? footprints.filter((fp) => {
-          const companionNames = (fp.companions || []).map((c) => c.name).join(' ');
-          const haystack = `${fp.title} ${fp.cityName} ${fp.countryName} ${fp.countryCode} ${fp.note} ${companionNames}`.toLowerCase();
-          return haystack.includes(q);
-        })
-      : footprints;
-
-    return [...filtered].sort((a, b) => {
-      if (gallerySort === 'visited-asc') {
-        return a.visitedAt.localeCompare(b.visitedAt);
-      }
-      if (gallerySort === 'rating-desc') {
-        return (b.rating ?? 0) - (a.rating ?? 0) || b.visitedAt.localeCompare(a.visitedAt);
-      }
-      return b.visitedAt.localeCompare(a.visitedAt);
-    });
-  }, [footprints, gallerySearch, gallerySort]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -943,8 +921,12 @@ export function WorldMapView({
   const uniqueCityGroups = groupFootprintsByCity(footprints);
 
   return (
-    <div className="relative w-full flex-1 flex flex-col">
-      <div className="relative w-full h-[58vh] min-h-[380px] sm:h-[540px] lg:h-[580px] rounded-2xl sm:rounded-3xl overflow-hidden border border-line shadow-soft">
+    <div className={`relative w-full flex-1 flex flex-col ${showGallery ? '' : 'min-h-0 h-full'}`}>
+      <div
+        className={`relative w-full rounded-2xl sm:rounded-3xl overflow-hidden border border-line shadow-soft ${
+          showGallery ? 'h-[58vh] min-h-[380px] sm:h-[540px] lg:h-[580px]' : 'flex-1 min-h-0 h-full'
+        }`}
+      >
         {!webglError && (
           <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
             <button
@@ -984,7 +966,7 @@ export function WorldMapView({
             style={{
               width: '100%',
               height: '100%',
-              minHeight: '380px',
+              minHeight: showGallery ? '380px' : '0px',
               filter:
                 theme === 'dark'
                   ? 'sepia(0.32) saturate(0.85) brightness(0.95)'
@@ -1152,147 +1134,16 @@ export function WorldMapView({
       )}
     </div>
 
-      {/* Bottom Polaroid Strip for quick browsing on both mobile & desktop */}
-      <div className="mt-5">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-3 px-1">
-          <div className="flex items-center gap-2">
-            <h3 className="font-display text-sm font-semibold text-ink flex items-center gap-1.5">
-              <MapPin className="w-4 h-4 text-accent" />
-              已解鎖地標拍立得 ({displayedFootprints.length})
-            </h3>
-            <span className="text-xs text-ink-faint hidden md:inline">
-              點擊卡片或地圖圖釘查看與編輯回憶
-            </span>
-          </div>
-
-          {footprints.length > 0 && (
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <div className="relative flex items-center flex-1 sm:flex-none">
-                <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 pointer-events-none" />
-                <input
-                  type="text"
-                  value={gallerySearch}
-                  onChange={(e) => setGallerySearch(e.target.value)}
-                  placeholder="搜尋地標、城市、隨筆或旅伴..."
-                  className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-60"
-                />
-                {gallerySearch && (
-                  <button
-                    type="button"
-                    aria-label="清除搜尋"
-                    onClick={() => setGallerySearch('')}
-                    className="absolute right-2 text-ink-faint hover:text-ink cursor-pointer"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-1 sm:gap-1.5 bg-surface-2 border border-line rounded-full px-2.5 sm:px-3 py-1.5 text-xs shrink-0">
-                <ArrowUpDown className="w-3.5 h-3.5 text-ink-soft shrink-0" />
-                <select
-                  aria-label="排序足跡"
-                  value={gallerySort}
-                  onChange={(e) => setGallerySort(e.target.value as any)}
-                  className="bg-transparent text-ink font-semibold focus:outline-none cursor-pointer text-xs"
-                >
-                  <option value="visited-desc">最新造訪</option>
-                  <option value="visited-asc">最早造訪</option>
-                  <option value="rating-desc">最高評分</option>
-                </select>
-              </div>
-            </div>
-          )}
+      {showGallery && (
+        <div className="mt-5">
+          <PolaroidGalleryView
+            footprints={footprints}
+            onSelectFootprint={onSelectFootprint}
+            onDeleteFootprint={onDeleteFootprint}
+            animateEntrance={false}
+          />
         </div>
-
-        {footprints.length === 0 ? (
-          <div className="panel p-8">
-            <EmptyCamp message="尚未記錄符合條件的踩點足跡，點擊右上角「打卡踩點」或「舊照批次補登」點亮你的第一個地標吧！" />
-          </div>
-        ) : displayedFootprints.length === 0 ? (
-          <div className="panel p-6 text-center text-xs text-ink-soft">
-            找不到符合「{gallerySearch}」的足跡回憶，試試其他關鍵字吧！
-          </div>
-        ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5 sm:gap-4">
-            {displayedFootprints.map((fp) => {
-              const deg = tiltFor(fp.id);
-              const isConfirming = confirmDeleteFpId === fp.id;
-              return (
-                <div
-                  key={fp.id}
-                  onClick={() => onSelectFootprint(fp)}
-                  style={{ transform: `rotate(${deg}deg)` }}
-                  className="group relative polaroid p-2 pb-3.5 rounded-sm border border-line/70 hover:!rotate-0 hover:-translate-y-1 transition text-left flex flex-col cursor-pointer"
-                >
-                  {onDeleteFootprint &&
-                    (isConfirming ? (
-                      <div
-                        onClick={(e) => e.stopPropagation()}
-                        className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 bg-paper/95 border border-danger/40 rounded-full px-1.5 py-0.5 shadow-sm"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setConfirmDeleteFpId(null);
-                            onDeleteFootprint(fp.id);
-                          }}
-                          className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-danger text-white cursor-pointer"
-                        >
-                          確定
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setConfirmDeleteFpId(null)}
-                          className="px-1 py-0.5 text-[10px] font-semibold text-paper-ink/75 cursor-pointer"
-                        >
-                          取消
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        aria-label={`刪除 ${fp.title}`}
-                        title="刪除此踩點足跡"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDeleteFpId(fp.id);
-                        }}
-                        className="absolute top-3.5 left-3.5 z-10 p-1.5 rounded-full bg-paper/90 text-paper-ink/70 hover:text-danger hover:bg-paper shadow-xs transition cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    ))}
-                  <div className="aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden mb-2 relative">
-                    {fp.photos[0] ? (
-                      <img
-                        src={fp.photos[0].url}
-                        alt={fp.title}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center text-accent">
-                        <Tent className="w-6 h-6 text-accent/60" />
-                      </div>
-                    )}
-                    {fp.weather && (
-                      <span className="absolute top-1.5 right-1.5 bg-paper/90 text-paper-ink text-[10px] font-medium px-1.5 py-0.5 rounded-full shadow-xs">
-                        {fp.weather.icon} {fp.weather.tempC}°C
-                      </span>
-                    )}
-                  </div>
-                  <div className="font-display font-bold text-xs text-paper-ink truncate">
-                    {fp.title}
-                  </div>
-                  <div className="text-[10px] text-paper-ink/65 truncate mt-0.5">
-                    {fp.visitedAt.slice(0, 10)} · {fp.cityName || fp.countryCode || '已踩點'}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      )}
     </div>
   );
 }

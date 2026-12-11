@@ -24,6 +24,7 @@ import {
   Plus,
   ImagePlus,
   ChevronRight,
+  Camera,
 } from 'lucide-react';
 import { api } from './lib/api';
 import { useTheme } from './lib/theme';
@@ -31,6 +32,7 @@ import { TentMark } from './components/CampDecor';
 import { BackgroundEffects } from './components/BackgroundEffects';
 import { StatsBar } from './components/StatsBar';
 import { WorldMapView } from './components/WorldMapView';
+import { PolaroidGalleryView } from './components/PolaroidGalleryView';
 import { PolaroidModal } from './components/PolaroidModal';
 import { CheckInModal } from './components/CheckInModal';
 import { RetroImportModal } from './components/RetroImportModal';
@@ -82,7 +84,7 @@ import type {
 
 export function App(): React.ReactElement {
   const { theme, toggleTheme } = useTheme();
-  const [activeTab, setActiveTab] = useState<'world' | 'trips'>('world');
+  const [activeTab, setActiveTab] = useState<'world' | 'trips' | 'polaroids'>('world');
   const [stats, setStats] = useState<FootprintStats>({
     countryCount: 0,
     cityCount: 0,
@@ -592,8 +594,15 @@ export function App(): React.ReactElement {
     }
   }
 
+  const isWorldView = activeTab === 'world';
+  const activeTabIndex = activeTab === 'world' ? 0 : activeTab === 'trips' ? 1 : 2;
+
   return (
-    <div className="min-h-screen bg-journal-canvas text-ink flex flex-col">
+    <div
+      className={`bg-journal-canvas text-ink flex flex-col ${
+        isWorldView ? 'h-[100dvh] overflow-hidden' : 'min-h-[100dvh]'
+      }`}
+    >
       <BackgroundEffects theme={theme} />
 
       {/* Minimalist Top Bar */}
@@ -994,7 +1003,11 @@ export function App(): React.ReactElement {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-4 pb-24 sm:pb-28 space-y-2.5 sm:space-y-4 flex flex-col">
+      <main
+        className={`flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-6 pt-2.5 sm:pt-3.5 space-y-2.5 sm:space-y-3.5 flex flex-col ${
+          isWorldView ? 'min-h-0 overflow-hidden pb-3 sm:pb-4' : 'pb-24 sm:pb-28'
+        }`}
+      >
         {activeTab === 'world' ? (
           <>
             <StatsBar
@@ -1018,7 +1031,7 @@ export function App(): React.ReactElement {
               onOpenAddWish={() => setWishModalOpen(true)}
             />
 
-            <div className="flex-1 flex flex-col">
+            <div className="flex-1 min-h-0 flex flex-col">
               <WorldMapView
                 footprints={footprints}
                 fogFootprints={allFootprints}
@@ -1039,6 +1052,7 @@ export function App(): React.ReactElement {
                 trails={trails}
                 fogEnabled={fogEnabled}
                 illuminationMode={illuminationMode}
+                showGallery={false}
                 onSelectFootprint={handleSelectFootprint}
                 onSelectWish={(w) => setSelectedWish(w)}
                 onDeleteFootprint={handleDeleteFootprint}
@@ -1050,6 +1064,27 @@ export function App(): React.ReactElement {
                 }}
               />
             </div>
+          </>
+        ) : activeTab === 'polaroids' ? (
+          <>
+            <StatsBar
+              stats={stats}
+              wishCount={wishStats.unfulfilledCount}
+              companions={companions}
+              filter={filter}
+              onFilterChange={(nextFilter) => {
+                setFilter(nextFilter);
+                if (!nextFilter.tripId) {
+                  setRouteCoordinates([]);
+                }
+              }}
+            />
+            <PolaroidGalleryView
+              footprints={footprints}
+              onSelectFootprint={handleSelectFootprint}
+              onDeleteFootprint={handleDeleteFootprint}
+              animateEntrance={true}
+            />
           </>
         ) : (
           <TripsView
@@ -1077,7 +1112,7 @@ export function App(): React.ReactElement {
         )}
       </main>
 
-      {/* iOS Liquid Glass Floating Bottom Dock */}
+      {/* iOS Liquid Glass Floating Bottom Dock (Icon-only 3-Tab Switcher + Quick Add Orb) */}
       {quickAddOpen && (
         <div
           className="fixed inset-0 z-30"
@@ -1088,49 +1123,63 @@ export function App(): React.ReactElement {
         className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 flex items-center gap-2.5 max-w-[calc(100vw-1.5rem)]"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        {/* Sliding-Pill Glass Segmented Control */}
+        {/* Icon-Only Sliding-Pill Glass Segmented Control */}
         <nav
           aria-label="主要導覽切換"
-          className="liquid-glass relative grid grid-cols-2 p-1 rounded-full w-[236px] sm:w-[264px]"
+          className="liquid-glass relative grid grid-cols-3 p-1 rounded-full w-[192px] sm:w-[216px]"
         >
           {/* Smooth Sliding Liquid Glass Pill */}
           <span
             aria-hidden="true"
-            className="liquid-glass-pill absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-full pointer-events-none"
+            className="liquid-glass-pill absolute top-1 bottom-1 left-1 w-[calc((100%-8px)/3)] rounded-full pointer-events-none"
             style={{
-              transform: activeTab === 'world' ? 'translateX(0%)' : 'translateX(100%)',
+              transform: `translateX(${activeTabIndex * 100}%)`,
             }}
           />
 
           <button
             type="button"
+            aria-label="世界足跡地圖"
+            title="世界足跡地圖"
             onClick={() => {
               setActiveTab('world');
               setQuickAddOpen(false);
             }}
-            className={`relative z-10 flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs font-bold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 flex items-center justify-center py-2.5 rounded-full transition-colors duration-200 cursor-pointer ${
               activeTab === 'world' ? 'text-accent' : 'text-ink-soft hover:text-ink'
             }`}
           >
-            <MapIcon className="w-3.5 h-3.5 shrink-0" />
-            <span>世界足跡</span>
+            <MapIcon className="w-5 h-5" />
           </button>
 
           <button
             type="button"
+            aria-label="我的旅程本"
+            title={`我的旅程本 (${trips.length})`}
             onClick={() => {
               setActiveTab('trips');
               setQuickAddOpen(false);
             }}
-            className={`relative z-10 flex items-center justify-center gap-1.5 py-2 px-3 rounded-full text-xs font-bold whitespace-nowrap transition-colors duration-200 cursor-pointer ${
+            className={`relative z-10 flex items-center justify-center py-2.5 rounded-full transition-colors duration-200 cursor-pointer ${
               activeTab === 'trips' ? 'text-accent' : 'text-ink-soft hover:text-ink'
             }`}
           >
-            <Tent className="w-3.5 h-3.5 shrink-0" />
-            <span>旅程本</span>
-            {trips.length > 0 && (
-              <span className="text-[10px] opacity-75">({trips.length})</span>
-            )}
+            <Tent className="w-5 h-5" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="拍立得回憶牆"
+            title={`拍立得回憶牆 (${footprints.length})`}
+            onClick={() => {
+              setActiveTab('polaroids');
+              setQuickAddOpen(false);
+            }}
+            className={`relative z-10 flex items-center justify-center py-2.5 rounded-full transition-colors duration-200 cursor-pointer ${
+              activeTab === 'polaroids' ? 'text-accent' : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            <Camera className="w-5 h-5" />
           </button>
         </nav>
 
