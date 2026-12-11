@@ -54,39 +54,39 @@ export function StatsBar({
         <div className="flex items-center gap-3 sm:gap-5 min-w-0 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
             <Tent className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span className="text-[11px] sm:text-xs font-medium text-ink-soft whitespace-nowrap">國家</span>
             <span
               data-testid="stat-countries"
               className="font-display text-sm sm:text-base font-black text-accent leading-none"
             >
               {stats.countryCount}
             </span>
-            <span className="text-[11px] font-medium text-ink-soft">國</span>
           </div>
 
           <span className="text-line/70 text-xs select-none">·</span>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <Trees className="w-3.5 h-3.5 text-moss shrink-0" />
+            <span className="text-[11px] sm:text-xs font-medium text-ink-soft whitespace-nowrap">城市</span>
             <span
               data-testid="stat-cities"
               className="font-display text-sm sm:text-base font-black text-ink leading-none"
             >
               {stats.cityCount}
             </span>
-            <span className="text-[11px] font-medium text-ink-soft">城</span>
           </div>
 
           <span className="text-line/70 text-xs select-none">·</span>
 
           <div className="flex items-center gap-1.5 shrink-0">
             <Star className="w-3.5 h-3.5 text-sun fill-sun/35 shrink-0" />
+            <span className="text-[11px] sm:text-xs font-medium text-ink-soft whitespace-nowrap">心願</span>
             <span
               data-testid="stat-wishes"
               className="font-display text-sm sm:text-base font-black text-ink leading-none"
             >
               {wishCount}
             </span>
-            <span className="text-[11px] font-medium text-ink-soft">心願</span>
           </div>
         </div>
 
