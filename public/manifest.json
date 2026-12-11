@@ -4,7 +4,20 @@
   "description": "個人旅行踩點成就地圖、拍立得故事卡與動態旅程日誌",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#020617",
-  "theme_color": "#f59e0b",
-  "icons": []
+  "background_color": "#070D1B",
+  "theme_color": "#0e131f",
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
 }

@@ -598,7 +598,10 @@ export function App(): React.ReactElement {
       <BackgroundEffects theme={theme} />
 
       {/* Top Navigation Bar */}
-      <header className="sticky top-0 z-30 bg-canvas/90 backdrop-blur-md border-b border-line px-2.5 sm:px-6 py-2 sm:py-2.5">
+      <header
+        className="sticky top-0 z-30 bg-canvas/90 backdrop-blur-md border-b border-line px-2.5 sm:px-6 pb-2 sm:pb-2.5"
+        style={{ paddingTop: 'max(0.5rem, env(safe-area-inset-top))' }}
+      >
         <div className="max-w-7xl mx-auto flex flex-wrap md:flex-nowrap items-center justify-between gap-x-2 gap-y-2 md:gap-3">
           {/* Brand */}
           <div className="order-1 flex items-center gap-1.5 sm:gap-2.5 min-w-0 shrink-0">

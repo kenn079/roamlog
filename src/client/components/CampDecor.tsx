@@ -96,15 +96,24 @@ export function CampScene({ className = '' }: { className?: string }): React.Rea
   );
 }
 
-/** Small tent mark used as the app logo. */
+/** Small tent mark used as the app logo (auto-switches between light and dark logo assets). */
 export function TentMark({ className = '' }: { className?: string }): React.ReactElement {
   return (
-    <svg viewBox="0 0 40 40" aria-hidden="true" className={className}>
-      <rect width="40" height="40" rx="12" fill="var(--accent)" />
-      <circle cx="29" cy="12" r="4" fill="var(--sun)" />
-      <polygon points="8,31 20,13 32,31" fill="var(--on-accent)" />
-      <polygon points="20,13 23,31 17,31" fill="var(--accent)" opacity="0.55" />
-    </svg>
+    <span
+      aria-hidden="true"
+      className={`inline-flex items-center justify-center overflow-hidden rounded-xl border border-line/70 bg-surface ${className}`}
+    >
+      <img
+        src="./icons/logo-light.png"
+        alt=""
+        className="w-full h-full object-cover block dark:hidden"
+      />
+      <img
+        src="./icons/logo-dark.png"
+        alt=""
+        className="w-full h-full object-cover hidden dark:block"
+      />
+    </span>
   );
 }
 
