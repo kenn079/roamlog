@@ -3,6 +3,7 @@ import {
   generateFogMaskGeoJSON,
   getFogLayerStyle,
   createCircleHoleCoordinates,
+  computeSignedRingArea,
 } from '../../src/client/components/FogLayer';
 import type { Footprint, Trail } from '../../src/shared/types';
 
@@ -46,9 +47,13 @@ describe('FogLayer', () => {
 
     const feature = geojson.features[0];
     expect(feature.geometry.type).toBe('Polygon');
-    const rings = (feature.geometry as GeoJSON.Polygon).coordinates;
-    // Ring 0 is the world outer boundary
+    const rings = (feature.geometry as GeoJSON.Polygon).coordinates as [number, number][][];
+    // Ring 0 is the world outer boundary (CCW: positive signed area), holes are CW (negative signed area)
     expect(rings.length).toBeGreaterThanOrEqual(3); // outer ring + 2 footprint holes + trail holes
+    expect(computeSignedRingArea(rings[0])).toBeGreaterThan(0);
+    for (let i = 1; i < rings.length; i++) {
+      expect(computeSignedRingArea(rings[i])).toBeLessThan(0);
+    }
   });
 
   it('handles empty footprints and trails returning unbroken world fog', () => {

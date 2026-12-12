@@ -22,7 +22,32 @@ export function getFogLayerStyle(theme: 'light' | 'dark'): FogStyle {
 }
 
 /**
- * Generate a polygon ring (clockwise/counter-clockwise loop) for a circular cleared hole
+ * Compute shoelace signed area of a lon/lat ring.
+ * Positive = counter-clockwise (RFC 7946 exterior ring), Negative = clockwise (RFC 7946 hole ring).
+ */
+export function computeSignedRingArea(ring: [number, number][]): number {
+  let area = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [x1, y1] = ring[i];
+    const [x2, y2] = ring[i + 1];
+    area += x1 * y2 - x2 * y1;
+  }
+  return area / 2;
+}
+
+function ensureRingWinding(ring: [number, number][], clockwise: boolean): [number, number][] {
+  if (ring.length < 4) return ring;
+  const closed =
+    ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+      ? ring
+      : [...ring, ring[0]];
+  const area = computeSignedRingArea(closed);
+  const isClockwise = area < 0;
+  return isClockwise === clockwise ? closed : [...closed].reverse();
+}
+
+/**
+ * Generate a CLOCKWISE polygon ring (RFC 7946 hole) for a circular cleared hole.
  */
 export function createCircleHoleCoordinates(
   centerLng: number,
@@ -35,14 +60,19 @@ export function createCircleHoleCoordinates(
   const kmToDegLng = radiusKm / (111.32 * Math.cos((centerLat * Math.PI) / 180));
 
   for (let i = 0; i <= steps; i++) {
-    const angle = (i * 2 * Math.PI) / steps;
-    // Mapbox/MapLibre polygon inner ring holes are standard loops
+    // Negative angle produces clockwise winding required by GeoJSON / MapLibre geojson-vt for inner holes
+    const angle = (-i * 2 * Math.PI) / steps;
     const lat = centerLat + kmToDegLat * Math.sin(angle);
     const lng = centerLng + kmToDegLng * Math.cos(angle);
     coords.push([Number(lng.toFixed(5)), Number(lat.toFixed(5))]);
   }
 
-  return coords;
+  // Ensure exact closure
+  if (coords.length > 0) {
+    coords[coords.length - 1] = coords[0];
+  }
+
+  return ensureRingWinding(coords, true);
 }
 
 /**
@@ -76,7 +106,7 @@ function createTrailBufferHole(points: { lat: number; lng: number }[], bufferKm 
 
   const loop = [...leftSide, ...rightSide];
   if (loop.length > 0) loop.push(loop[0]); // close ring
-  return loop;
+  return ensureRingWinding(loop, true);
 }
 
 function haversineApproxKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
@@ -102,14 +132,17 @@ export function generateFogMaskGeoJSON(
   const radius = options?.footprintRadiusKm ?? 25;
   const trailBuffer = options?.trailBufferKm ?? 3;
 
-  // Huge outer polygon covering the world
-  const outerWorldRing: [number, number][] = [
-    [-180, -85],
-    [180, -85],
-    [180, 85],
-    [-180, 85],
-    [-180, -85],
-  ];
+  // Huge outer polygon covering the world (counter-clockwise per RFC 7946)
+  const outerWorldRing = ensureRingWinding(
+    [
+      [-180, -85],
+      [180, -85],
+      [180, 85],
+      [-180, 85],
+      [-180, -85],
+    ],
+    false
+  );
 
   const holes: [number, number][][] = [];
   const placedCircles: Array<{ lat: number; lng: number; radiusKm: number }> = [];
