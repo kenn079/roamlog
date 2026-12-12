@@ -1191,26 +1191,19 @@ export function App(): React.ReactElement {
               activeTab === 'polaroids' ? 'text-accent' : 'text-ink-soft hover:text-ink'
             }`}
           >
-            {/* Custom Polaroid Instant Photo Frame Icon */}
+            {/* Minimalist Two-Rectangle Polaroid Frame Icon */}
             <svg
               className="w-5 h-5"
               viewBox="0 0 24 24"
               fill="none"
               stroke="currentColor"
-              strokeWidth="1.9"
+              strokeWidth="2"
               strokeLinecap="round"
               strokeLinejoin="round"
               aria-hidden="true"
             >
-              {/* Outer instant-photo card with thick bottom Polaroid chin */}
               <rect x="4" y="2.5" width="16" height="19" rx="2.2" />
-              {/* Inner photo frame */}
-              <rect x="6.8" y="5.2" width="10.4" height="9.6" rx="0.8" strokeWidth="1.5" />
-              {/* Tiny scenic mountain & sun inside photo */}
-              <path d="M7.4 14.3 L10.3 10.8 L12.6 13.1 L14.4 11.4 L16.6 14.3" strokeWidth="1.4" />
-              <circle cx="14.2" cy="8.2" r="0.9" fill="currentColor" stroke="none" />
-              {/* Subtle handwritten caption stroke on the Polaroid chin */}
-              <line x1="9" y1="18.2" x2="15" y2="18.2" strokeWidth="1.5" />
+              <rect x="7" y="5.5" width="10" height="9.5" rx="0.8" />
             </svg>
           </button>
         </nav>
