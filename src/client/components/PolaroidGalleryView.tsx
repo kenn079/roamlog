@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { MapPin, Trash2, Tent, Search, ArrowUpDown, X, ZoomIn, ZoomOut } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { MapPin, Trash2, Tent, Search, ArrowUpDown, X } from 'lucide-react';
 import { EmptyCamp, tiltFor } from './CampDecor';
 import type { Footprint } from '../../shared/types';
 
@@ -7,6 +7,7 @@ export type GalleryZoomTier = 'large' | 'medium' | 'small';
 
 const ZOOM_TIERS: GalleryZoomTier[] = ['large', 'medium', 'small'];
 const ZOOM_STORAGE_KEY = 'roamlog_gallery_zoom';
+const FLIP_DURATION_MS = 460;
 
 const ZOOM_TIER_CONFIG: Record<
   GalleryZoomTier,
@@ -98,10 +99,15 @@ function readInitialZoomTier(): GalleryZoomTier {
   return 'large';
 }
 
-function getTouchDistance(touches: React.TouchList): number {
+function getTouchDistance(touches: TouchList | React.TouchList): number {
   const dx = touches[0].clientX - touches[1].clientX;
   const dy = touches[0].clientY - touches[1].clientY;
   return Math.hypot(dx, dy);
+}
+
+function isModalOpenOnScreen(): boolean {
+  if (typeof document === 'undefined') return false;
+  return Boolean(document.querySelector('.fixed.inset-0.z-50'));
 }
 
 export interface PolaroidGalleryViewProps {
@@ -124,53 +130,218 @@ export function PolaroidGalleryView({
   );
   const [zoomTier, setZoomTier] = useState<GalleryZoomTier>(readInitialZoomTier);
   const [hasZoomInteracted, setHasZoomInteracted] = useState(false);
+  const [isMorphing, setIsMorphing] = useState(false);
+  const [livePinchScale, setLivePinchScale] = useState<number>(1);
+
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const prevRectsRef = useRef<Map<string, DOMRect> | null>(null);
+  const morphTimerRef = useRef<number | null>(null);
+
+  const zoomIndexRef = useRef<number>(ZOOM_TIERS.indexOf(zoomTier));
   const pinchStartDistRef = useRef<number | null>(null);
+  const lastWheelZoomAtRef = useRef<number>(0);
+  const wheelAccumRef = useRef<number>(0);
 
   const zoomIndex = ZOOM_TIERS.indexOf(zoomTier);
-  const canZoomOut = zoomIndex < ZOOM_TIERS.length - 1;
-  const canZoomIn = zoomIndex > 0;
+  zoomIndexRef.current = zoomIndex;
   const tierStyle = ZOOM_TIER_CONFIG[zoomTier];
 
-  function applyZoomIndex(nextIdx: number) {
-    const clamped = Math.max(0, Math.min(ZOOM_TIERS.length - 1, nextIdx));
-    const nextTier = ZOOM_TIERS[clamped];
-    setHasZoomInteracted(true);
-    setZoomTier(nextTier);
-    try {
-      localStorage.setItem(ZOOM_STORAGE_KEY, nextTier);
-    } catch {
-      // ignore storage errors
-    }
-  }
-
-  function handlePinchStart(e: React.TouchEvent<HTMLDivElement>) {
-    if (e.touches.length === 2) {
-      pinchStartDistRef.current = getTouchDistance(e.touches);
-    }
-  }
-
-  function handlePinchMove(e: React.TouchEvent<HTMLDivElement>) {
-    if (e.touches.length !== 2 || pinchStartDistRef.current === null) return;
-    const currentDist = getTouchDistance(e.touches);
-    const ratio = currentDist / Math.max(1, pinchStartDistRef.current);
-    if (ratio < 0.78) {
-      if (zoomIndex < ZOOM_TIERS.length - 1) {
-        applyZoomIndex(zoomIndex + 1);
+  const captureCurrentRects = useCallback(() => {
+    const rects = new Map<string, DOMRect>();
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 900 : 900;
+    itemRefs.current.forEach((el, id) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0 && rect.bottom >= -600 && rect.top <= vh + 600) {
+        rects.set(id, rect);
       }
-      pinchStartDistRef.current = currentDist;
-    } else if (ratio > 1.28) {
-      if (zoomIndex > 0) {
-        applyZoomIndex(zoomIndex - 1);
-      }
-      pinchStartDistRef.current = currentDist;
-    }
-  }
+    });
+    prevRectsRef.current = rects;
+  }, []);
 
-  function handlePinchEnd(e: React.TouchEvent<HTMLDivElement>) {
-    if (e.touches.length < 2) {
-      pinchStartDistRef.current = null;
+  const applyZoomIndex = useCallback(
+    (nextIdx: number) => {
+      const prevIdx = zoomIndexRef.current;
+      const clamped = Math.max(0, Math.min(ZOOM_TIERS.length - 1, nextIdx));
+      if (clamped === prevIdx) return;
+
+      // Capture every card's exact visual bounding box right before layout changes (FLIP First)
+      captureCurrentRects();
+
+      const nextTier = ZOOM_TIERS[clamped];
+      zoomIndexRef.current = clamped;
+      setHasZoomInteracted(true);
+      setLivePinchScale(1);
+      setZoomTier(nextTier);
+      try {
+        localStorage.setItem(ZOOM_STORAGE_KEY, nextTier);
+      } catch {
+        // ignore storage errors
+      }
+    },
+    [captureCurrentRects]
+  );
+
+  // FLIP animation (Last -> Invert -> Play): smoothly morph every card from its old
+  // position & size into its new position & size, just like iPhone Photos zoom transitions.
+  useLayoutEffect(() => {
+    const prevRects = prevRectsRef.current;
+    prevRectsRef.current = null;
+    if (!prevRects || prevRects.size === 0) return;
+
+    const prefersReduced =
+      typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReduced) return;
+
+    const vh = typeof window !== 'undefined' ? window.innerHeight || 900 : 900;
+    const animatedEls: HTMLDivElement[] = [];
+
+    // 1. Invert: place every card at its exact previous visual rect before paint
+    itemRefs.current.forEach((el, id) => {
+      const prev = prevRects.get(id);
+      if (!prev) return;
+      const next = el.getBoundingClientRect();
+      if (next.width <= 0 || next.height <= 0) return;
+      if (next.bottom < -600 && prev.bottom < -600) return;
+      if (next.top > vh + 600 && prev.top > vh + 600) return;
+
+      const dx = prev.left - next.left;
+      const dy = prev.top - next.top;
+      const sx = prev.width / next.width;
+      const sy = prev.height / next.height;
+
+      if (
+        Math.abs(dx) < 0.5 &&
+        Math.abs(dy) < 0.5 &&
+        Math.abs(sx - 1) < 0.01 &&
+        Math.abs(sy - 1) < 0.01
+      ) {
+        return;
+      }
+
+      el.style.transition = 'none';
+      el.style.transformOrigin = 'top left';
+      el.style.willChange = 'transform';
+      el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
+      animatedEls.push(el);
+    });
+
+    if (animatedEls.length === 0) return;
+
+    setIsMorphing(true);
+
+    // 2. Force reflow so the inverted start state is committed
+    gridRef.current?.getBoundingClientRect();
+
+    // 3. Play: smoothly animate every card to its final slot & size
+    for (const el of animatedEls) {
+      el.style.transition = `transform ${FLIP_DURATION_MS}ms cubic-bezier(0.22, 1, 0.36, 1)`;
+      el.style.transform = 'translate3d(0, 0, 0) scale(1, 1)';
     }
-  }
+
+    if (morphTimerRef.current !== null) {
+      window.clearTimeout(morphTimerRef.current);
+    }
+    morphTimerRef.current = window.setTimeout(() => {
+      for (const el of animatedEls) {
+        el.style.transition = '';
+        el.style.transform = '';
+        el.style.transformOrigin = '';
+        el.style.willChange = '';
+      }
+      setIsMorphing(false);
+      morphTimerRef.current = null;
+    }, FLIP_DURATION_MS + 30);
+  }, [zoomTier]);
+
+  useEffect(() => {
+    return () => {
+      if (morphTimerRef.current !== null) {
+        window.clearTimeout(morphTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Window-wide non-passive listeners so Ctrl+Wheel, trackpad pinch, and mobile 2-finger pinch
+  // work anywhere on the page (including surrounding background margins), not just on cards.
+  useEffect(() => {
+    if (footprints.length === 0) return;
+
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      if (isModalOpenOnScreen()) return;
+      e.preventDefault();
+
+      const now = Date.now();
+      if (now - lastWheelZoomAtRef.current < 280) return;
+
+      wheelAccumRef.current += e.deltaY;
+      if (Math.abs(wheelAccumRef.current) < 16) return;
+
+      const delta = wheelAccumRef.current;
+      wheelAccumRef.current = 0;
+      lastWheelZoomAtRef.current = now;
+
+      if (delta > 0) {
+        applyZoomIndex(zoomIndexRef.current + 1);
+      } else if (delta < 0) {
+        applyZoomIndex(zoomIndexRef.current - 1);
+      }
+    };
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length === 2 && !isModalOpenOnScreen()) {
+        pinchStartDistRef.current = getTouchDistance(e.touches);
+        setLivePinchScale(1);
+      }
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 2 || pinchStartDistRef.current === null) return;
+      if (isModalOpenOnScreen()) return;
+      e.preventDefault();
+
+      const currentDist = getTouchDistance(e.touches);
+      const ratio = currentDist / Math.max(1, pinchStartDistRef.current);
+
+      const clampedVisual = Math.max(0.84, Math.min(1.18, ratio));
+      setLivePinchScale(clampedVisual);
+
+      if (ratio < 0.78) {
+        if (zoomIndexRef.current < ZOOM_TIERS.length - 1) {
+          applyZoomIndex(zoomIndexRef.current + 1);
+        }
+        pinchStartDistRef.current = currentDist;
+      } else if (ratio > 1.28) {
+        if (zoomIndexRef.current > 0) {
+          applyZoomIndex(zoomIndexRef.current - 1);
+        }
+        pinchStartDistRef.current = currentDist;
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (e.touches.length < 2 && pinchStartDistRef.current !== null) {
+        pinchStartDistRef.current = null;
+        setLivePinchScale(1);
+      }
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: false });
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [applyZoomIndex, footprints.length]);
 
   const displayedFootprints = useMemo(() => {
     const q = gallerySearch.trim().toLowerCase();
@@ -211,23 +382,20 @@ export function PolaroidGalleryView({
         <div className="flex items-center gap-2">
           <h3 className="font-display text-sm sm:text-base font-bold text-ink flex items-center gap-1.5">
             <MapPin className="w-4 h-4 text-accent" />
-            已解鎖地標拍立得 ({displayedFootprints.length})
+            已解鎖拍立得 ({displayedFootprints.length})
           </h3>
-          <span className="text-xs text-ink-faint hidden md:inline">
-            點擊卡片查看與編輯回憶
-          </span>
         </div>
 
         {footprints.length > 0 && (
-          <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
-            <div className="relative flex items-center flex-1 sm:flex-none min-w-[140px]">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex items-center flex-1 sm:flex-none">
               <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 pointer-events-none" />
               <input
                 type="text"
                 value={gallerySearch}
                 onChange={(e) => setGallerySearch(e.target.value)}
                 placeholder="搜尋地標、城市、隨筆或旅伴..."
-                className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-56"
+                className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-60"
               />
               {gallerySearch && (
                 <button
@@ -254,41 +422,6 @@ export function PolaroidGalleryView({
                 <option value="rating-desc">最高評分</option>
               </select>
             </div>
-
-            {/* 3-Tier Zoom Controls (iPhone Photos-style density switcher) */}
-            <div
-              role="group"
-              aria-label="拍立得排版縮放"
-              className="inline-flex items-center gap-0.5 bg-surface-2 border border-line rounded-full p-0.5 shrink-0"
-            >
-              <button
-                type="button"
-                aria-label="縮小拍立得排版"
-                title="縮小排版（顯示更多張）"
-                disabled={!canZoomOut}
-                onClick={() => applyZoomIndex(zoomIndex + 1)}
-                className="p-1.5 rounded-full text-ink-soft hover:text-ink hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <ZoomOut className="w-3.5 h-3.5" />
-              </button>
-              <span
-                data-testid="gallery-zoom-label"
-                className="px-1 text-[10px] font-bold text-ink-soft select-none min-w-[18px] text-center"
-                title={`目前排版：${tierStyle.label}（支援雙指捏合縮放）`}
-              >
-                {tierStyle.label}
-              </span>
-              <button
-                type="button"
-                aria-label="放大拍立得排版"
-                title="放大排版"
-                disabled={!canZoomIn}
-                onClick={() => applyZoomIndex(zoomIndex - 1)}
-                className="p-1.5 rounded-full text-ink-soft hover:text-ink hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
-              >
-                <ZoomIn className="w-3.5 h-3.5" />
-              </button>
-            </div>
           </div>
         )}
       </div>
@@ -303,11 +436,19 @@ export function PolaroidGalleryView({
         </div>
       ) : (
         <div
+          ref={gridRef}
           data-testid="polaroid-gallery-grid"
           data-zoom-tier={zoomTier}
-          onTouchStart={handlePinchStart}
-          onTouchMove={handlePinchMove}
-          onTouchEnd={handlePinchEnd}
+          data-morphing={isMorphing ? 'true' : 'false'}
+          style={
+            livePinchScale !== 1
+              ? {
+                  transform: `scale(${livePinchScale})`,
+                  transformOrigin: '50% 0%',
+                  transition: 'none',
+                }
+              : undefined
+          }
           className={`grid ${tierStyle.gridClass} pt-1`}
         >
           {displayedFootprints.map((fp, idx) => {
@@ -315,13 +456,25 @@ export function PolaroidGalleryView({
             const isConfirming = confirmDeleteFpId === fp.id;
             const baseDelayMs = Math.min(idx, 20) * 65;
             return (
-              <div key={fp.id} className={`relative ${tierStyle.itemPadClass}`}>
-                {/* Seamless Continuous Draped Hanging Cord (C1-smooth, zero overlap at joints) */}
+              <div
+                key={fp.id}
+                ref={(node) => {
+                  if (node) {
+                    itemRefs.current.set(fp.id, node);
+                  } else {
+                    itemRefs.current.delete(fp.id);
+                  }
+                }}
+                className={`relative ${tierStyle.itemPadClass}`}
+              >
+                {/* Seamless Continuous Draped Hanging Cord (fades cleanly while cards FLIP-morph) */}
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 100 10"
                   preserveAspectRatio="none"
-                  className={`pointer-events-none absolute ${tierStyle.cordClass} z-0`}
+                  className={`pointer-events-none absolute ${tierStyle.cordClass} z-0 transition-opacity duration-300 ${
+                    isMorphing ? 'opacity-0' : 'opacity-100'
+                  }`}
                 >
                   <path
                     d="M 0 4.2 C 20 4.2, 34 7.4, 50 7.4 C 66 7.4, 80 4.2, 100 4.2"

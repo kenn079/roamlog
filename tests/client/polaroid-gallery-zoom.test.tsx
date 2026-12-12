@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { PolaroidGalleryView } from '../../src/client/components/PolaroidGalleryView';
 import type { Footprint } from '../../src/shared/types';
@@ -32,7 +32,21 @@ describe('PolaroidGalleryView 3-tier zoomable layout', () => {
     localStorage.clear();
   });
 
-  it('supports two steps of zoom-out and two steps of zoom-in across 3 tiers while preserving polaroid frames and clothespins', () => {
+  it('renders clean heading "已解鎖拍立得" without subtitle hint or toolbar zoom buttons', () => {
+    render(
+      <PolaroidGalleryView
+        footprints={makeFootprints(6)}
+        onSelectFootprint={() => {}}
+      />
+    );
+
+    expect(screen.getByText(/已解鎖拍立得 \(6\)/)).toBeInTheDocument();
+    expect(screen.queryByText(/點擊卡片查看/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /縮小拍立得排版/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /放大拍立得排版/i })).not.toBeInTheDocument();
+  });
+
+  it('supports two steps of zoom-out and two steps of zoom-in via Ctrl+wheel anywhere on page while preserving polaroid frames and clothespins', () => {
     render(
       <PolaroidGalleryView
         footprints={makeFootprints(6)}
@@ -41,39 +55,59 @@ describe('PolaroidGalleryView 3-tier zoomable layout', () => {
     );
 
     const grid = screen.getByTestId('polaroid-gallery-grid');
-    const zoomOutBtn = screen.getByRole('button', { name: /縮小拍立得排版/i });
-    const zoomInBtn = screen.getByRole('button', { name: /放大拍立得排版/i });
-
-    // Default tier: large
     expect(grid).toHaveAttribute('data-zoom-tier', 'large');
     expect(grid.className).toContain('grid-cols-2');
-    expect(zoomInBtn).toBeDisabled();
-    expect(zoomOutBtn).not.toBeDisabled();
 
-    // Zoom out step 1 -> medium
-    fireEvent.click(zoomOutBtn);
-    expect(grid).toHaveAttribute('data-zoom-tier', 'medium');
-    expect(grid.className).toContain('grid-cols-3');
-    expect(zoomInBtn).not.toBeDisabled();
-    expect(zoomOutBtn).not.toBeDisabled();
-
-    // Zoom out step 2 -> small (densest, still polaroid cards + clothespins)
-    fireEvent.click(zoomOutBtn);
-    expect(grid).toHaveAttribute('data-zoom-tier', 'small');
-    expect(grid.className).toContain('grid-cols-4');
-    expect(zoomOutBtn).toBeDisabled();
-    expect(zoomInBtn).not.toBeDisabled();
-    expect(grid.querySelectorAll('.polaroid').length).toBe(6);
-    expect(grid.querySelectorAll('.polaroid-clip').length).toBe(6);
-
-    // Zoom in step 1 -> medium
-    fireEvent.click(zoomInBtn);
-    expect(grid).toHaveAttribute('data-zoom-tier', 'medium');
-
-    // Zoom in step 2 -> large
-    fireEvent.click(zoomInBtn);
+    // Normal wheel (no ctrlKey) must NOT change zoom tier
+    act(() => {
+      document.body.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: 120, ctrlKey: false, bubbles: true, cancelable: true })
+      );
+    });
     expect(grid).toHaveAttribute('data-zoom-tier', 'large');
-    expect(zoomInBtn).toBeDisabled();
+
+    let fakeNow = Date.now() + 1000;
+    const origNow = Date.now;
+    Date.now = () => fakeNow;
+    try {
+      // Zoom out step 1 (large -> medium) on surrounding background
+      const e1 = new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => {
+        document.body.dispatchEvent(e1);
+      });
+      expect(e1.defaultPrevented).toBe(true);
+      expect(grid).toHaveAttribute('data-zoom-tier', 'medium');
+      expect(grid.className).toContain('grid-cols-3');
+
+      // Zoom out step 2 (medium -> small)
+      fakeNow += 400;
+      const e2 = new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => {
+        document.body.dispatchEvent(e2);
+      });
+      expect(grid).toHaveAttribute('data-zoom-tier', 'small');
+      expect(grid.className).toContain('grid-cols-4');
+      expect(grid.querySelectorAll('.polaroid').length).toBe(6);
+      expect(grid.querySelectorAll('.polaroid-clip').length).toBe(6);
+
+      // Zoom in step 1 (small -> medium)
+      fakeNow += 400;
+      const e3 = new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => {
+        window.dispatchEvent(e3);
+      });
+      expect(grid).toHaveAttribute('data-zoom-tier', 'medium');
+
+      // Zoom in step 2 (medium -> large)
+      fakeNow += 400;
+      const e4 = new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true, cancelable: true });
+      act(() => {
+        window.dispatchEvent(e4);
+      });
+      expect(grid).toHaveAttribute('data-zoom-tier', 'large');
+    } finally {
+      Date.now = origNow;
+    }
   });
 
   it('supports pinch-in to zoom out and pinch-out to zoom in on touch devices', () => {
@@ -88,35 +122,35 @@ describe('PolaroidGalleryView 3-tier zoomable layout', () => {
     expect(grid).toHaveAttribute('data-zoom-tier', 'large');
 
     // Pinch in: distance 200 -> 120 (ratio 0.6 < 0.78) => large -> medium
-    fireEvent.touchStart(grid, {
+    fireEvent.touchStart(window, {
       touches: [
         { clientX: 0, clientY: 0 },
         { clientX: 200, clientY: 0 },
       ],
     });
-    fireEvent.touchMove(grid, {
+    fireEvent.touchMove(window, {
       touches: [
         { clientX: 40, clientY: 0 },
         { clientX: 160, clientY: 0 },
       ],
     });
-    fireEvent.touchEnd(grid, { touches: [] });
+    fireEvent.touchEnd(window, { touches: [] });
     expect(grid).toHaveAttribute('data-zoom-tier', 'medium');
 
     // Pinch out: distance 100 -> 170 (ratio 1.7 > 1.28) => medium -> large
-    fireEvent.touchStart(grid, {
+    fireEvent.touchStart(window, {
       touches: [
         { clientX: 0, clientY: 0 },
         { clientX: 100, clientY: 0 },
       ],
     });
-    fireEvent.touchMove(grid, {
+    fireEvent.touchMove(window, {
       touches: [
         { clientX: 0, clientY: 0 },
         { clientX: 170, clientY: 0 },
       ],
     });
-    fireEvent.touchEnd(grid, { touches: [] });
+    fireEvent.touchEnd(window, { touches: [] });
     expect(grid).toHaveAttribute('data-zoom-tier', 'large');
   });
 
@@ -128,8 +162,20 @@ describe('PolaroidGalleryView 3-tier zoomable layout', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /縮小拍立得排版/i }));
-    fireEvent.click(screen.getByRole('button', { name: /縮小拍立得排版/i }));
+    let fakeNow = Date.now() + 1000;
+    const origNow = Date.now;
+    Date.now = () => fakeNow;
+    try {
+      act(() => {
+        window.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true }));
+      });
+      fakeNow += 400;
+      act(() => {
+        window.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, ctrlKey: true, bubbles: true, cancelable: true }));
+      });
+    } finally {
+      Date.now = origNow;
+    }
     expect(localStorage.getItem('roamlog_gallery_zoom')).toBe('small');
 
     unmount();
