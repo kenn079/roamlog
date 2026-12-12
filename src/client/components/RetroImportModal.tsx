@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Upload, MapPin, Check, AlertCircle, Search } from 'lucide-react';
+import { X, Upload, MapPin, Check, AlertCircle, Search, Pencil } from 'lucide-react';
 import { extractPhotoMetadata, type ParsedPhotoDraft } from '../lib/exif';
 import { api } from '../lib/api';
 import { findMatchingTripDay } from '../lib/tripDateMatch';
@@ -12,6 +12,15 @@ export interface RetroImportModalProps {
   onClose: () => void;
 }
 
+interface PlaceCandidate {
+  title: string;
+  displayName: string;
+  coordinates: Coordinates;
+  countryCode: string;
+  countryName: string;
+  cityName: string;
+}
+
 interface EnrichedDraft extends ParsedPhotoDraft {
   countryCode: string;
   countryName: string;
@@ -19,6 +28,10 @@ interface EnrichedDraft extends ParsedPhotoDraft {
   weather: WeatherInfo | null;
   note: string;
   manualSearchQuery: string;
+  editingLocation: boolean;
+  searchingLocation: boolean;
+  locationResults: PlaceCandidate[];
+  locationSearchEmpty: boolean;
 }
 
 export function RetroImportModal({
@@ -71,6 +84,10 @@ export function RetroImportModal({
           weather,
           note: '',
           manualSearchQuery: '',
+          editingLocation: false,
+          searchingLocation: false,
+          locationResults: [],
+          locationSearchEmpty: false,
         });
       }
       setDrafts((prev) => [...prev, ...results]);
@@ -79,25 +96,60 @@ export function RetroImportModal({
     }
   }
 
-  async function handleManualResolveLocation(draftId: string, query: string) {
+  async function handleSearchDraftLocation(draftId: string, query: string) {
     if (!query.trim()) return;
-    const found = await api.searchPlaces(query);
-    if (!found.length) return;
-    const first = found[0];
-    setDrafts((prev) =>
-      prev.map((d) =>
-        d.id === draftId
-          ? {
-              ...d,
-              suggestedTitle: first.title,
-              coordinates: first.coordinates,
-              countryCode: first.countryCode,
-              countryName: first.countryName,
-              cityName: first.cityName,
-            }
-          : d
-      )
-    );
+    updateDraft(draftId, { searchingLocation: true, locationSearchEmpty: false });
+    try {
+      const found = await api.searchPlaces(query);
+      updateDraft(draftId, {
+        searchingLocation: false,
+        locationResults: found,
+        locationSearchEmpty: found.length === 0,
+      });
+    } catch {
+      updateDraft(draftId, {
+        searchingLocation: false,
+        locationResults: [],
+        locationSearchEmpty: true,
+      });
+    }
+  }
+
+  async function handleSelectDraftPlace(draft: EnrichedDraft, place: PlaceCandidate) {
+    const hadCoordinates = Boolean(draft.coordinates);
+    updateDraft(draft.id, {
+      suggestedTitle: !hadCoordinates || !draft.suggestedTitle.trim() ? place.title : draft.suggestedTitle,
+      coordinates: place.coordinates,
+      countryCode: place.countryCode,
+      countryName: place.countryName,
+      cityName: place.cityName,
+      editingLocation: false,
+      locationResults: [],
+      locationSearchEmpty: false,
+      manualSearchQuery: '',
+    });
+
+    try {
+      const enriched = await api.enrich(
+        place.coordinates,
+        draft.visitedAt || new Date().toISOString().slice(0, 10)
+      );
+      setDrafts((prev) =>
+        prev.map((d) =>
+          d.id === draft.id
+            ? {
+                ...d,
+                weather: enriched.weather ?? d.weather,
+                countryCode: d.countryCode || enriched.geo?.countryCode || '',
+                countryName: d.countryName || enriched.geo?.countryName || '',
+                cityName: d.cityName || enriched.geo?.cityName || '',
+              }
+            : d
+        )
+      );
+    } catch {
+      // Keep selected place info even if weather enrich fails offline
+    }
   }
 
   function updateDraft(id: string, patch: Partial<EnrichedDraft>) {
@@ -268,52 +320,126 @@ export function RetroImportModal({
                       />
                     </div>
 
-                    {d.coordinates ? (
-                      <div className="flex items-center gap-2 text-xs text-moss font-medium">
-                        <Check className="w-3.5 h-3.5" />
-                        <span>
-                          已定位：
-                          {d.cityName ||
-                            d.countryName ||
-                            `${d.coordinates.lat}, ${d.coordinates.lng}`}
-                        </span>
-                        {d.weather && (
-                          <span className="text-accent">
-                            · {d.weather.icon} {d.weather.tempC}°C
+                    {d.coordinates && !d.editingLocation ? (
+                      <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                        <div className="flex items-center gap-2 flex-wrap text-moss font-medium">
+                          <Check className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            已定位：
+                            {d.cityName ||
+                              d.countryName ||
+                              `${d.coordinates.lat.toFixed(4)}, ${d.coordinates.lng.toFixed(4)}`}
                           </span>
-                        )}
-                        {selectedTripId && (() => {
-                          const tripObj = trips.find((t) => t.id === selectedTripId);
-                          const matched = findMatchingTripDay(tripObj, d.visitedAt);
-                          if (!matched) return null;
-                          return (
-                            <span className="px-2 py-0.5 rounded-full bg-moss/15 text-moss text-[10px] font-semibold">
-                              ✓ 自動對應 Day {matched.dayNumber}
+                          {d.weather && (
+                            <span className="text-accent">
+                              · {d.weather.icon} {d.weather.tempC}°C
                             </span>
-                          );
-                        })()}
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <AlertCircle className="w-3.5 h-3.5 text-accent shrink-0" />
-                        <span className="text-xs text-accent shrink-0">無 EXIF 定位：</span>
-                        <input
-                          type="text"
-                          value={d.manualSearchQuery}
-                          onChange={(e) =>
-                            updateDraft(d.id, { manualSearchQuery: e.target.value })
-                          }
-                          placeholder="輸入地名補定位（如：日月潭）"
-                          className="field flex-1 px-2.5 py-1 text-xs"
-                        />
+                          )}
+                          {selectedTripId && (() => {
+                            const tripObj = trips.find((t) => t.id === selectedTripId);
+                            const matched = findMatchingTripDay(tripObj, d.visitedAt);
+                            if (!matched) return null;
+                            return (
+                              <span className="px-2 py-0.5 rounded-full bg-moss/15 text-moss text-[10px] font-semibold">
+                                ✓ 自動對應 Day {matched.dayNumber}
+                              </span>
+                            );
+                          })()}
+                        </div>
                         <button
                           type="button"
-                          onClick={() => handleManualResolveLocation(d.id, d.manualSearchQuery)}
-                          className="btn-primary px-2.5 py-1 text-xs"
+                          onClick={() =>
+                            updateDraft(d.id, {
+                              editingLocation: true,
+                              manualSearchQuery: '',
+                              locationResults: [],
+                              locationSearchEmpty: false,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold text-accent bg-accent/12 hover:bg-accent/20 transition cursor-pointer shrink-0"
                         >
-                          <Search className="w-3 h-3" />
-                          定位
+                          <Pencil className="w-3 h-3" />
+                          <span>更改定位</span>
                         </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2">
+                          {d.coordinates ? (
+                            <MapPin className="w-3.5 h-3.5 text-accent shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5 text-accent shrink-0" />
+                          )}
+                          {!d.coordinates && (
+                            <span className="text-xs text-accent shrink-0">無 EXIF 定位：</span>
+                          )}
+                          <input
+                            type="text"
+                            aria-label="重新搜尋地點"
+                            value={d.manualSearchQuery}
+                            onChange={(e) =>
+                              updateDraft(d.id, { manualSearchQuery: e.target.value })
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleSearchDraftLocation(d.id, d.manualSearchQuery);
+                              }
+                            }}
+                            placeholder="輸入地名搜尋定位（如：日月潭、東京鐵塔）"
+                            className="field flex-1 px-2.5 py-1 text-xs"
+                          />
+                          <button
+                            type="button"
+                            disabled={d.searchingLocation}
+                            onClick={() => handleSearchDraftLocation(d.id, d.manualSearchQuery)}
+                            className="btn-primary px-2.5 py-1 text-xs shrink-0"
+                          >
+                            <Search className="w-3 h-3" />
+                            {d.searchingLocation ? '搜尋中' : '搜尋'}
+                          </button>
+                          {d.coordinates && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                updateDraft(d.id, {
+                                  editingLocation: false,
+                                  locationResults: [],
+                                  locationSearchEmpty: false,
+                                })
+                              }
+                              className="btn-soft px-2 py-1 text-xs shrink-0"
+                            >
+                              取消
+                            </button>
+                          )}
+                        </div>
+
+                        {d.locationResults.length > 0 && (
+                          <div className="bg-surface border border-line rounded-xl overflow-hidden divide-y divide-line max-h-36 overflow-y-auto shadow-xs">
+                            {d.locationResults.map((place, idx) => (
+                              <button
+                                key={`${place.coordinates.lat}-${place.coordinates.lng}-${idx}`}
+                                type="button"
+                                onClick={() => handleSelectDraftPlace(d, place)}
+                                className="w-full text-left px-3 py-2 hover:bg-surface-2 transition flex flex-col cursor-pointer"
+                              >
+                                <span className="text-xs font-semibold text-accent">
+                                  {place.title}
+                                </span>
+                                <span className="text-[11px] text-ink-soft truncate">
+                                  {place.displayName}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+
+                        {d.locationSearchEmpty && (
+                          <p className="text-[11px] text-ink-soft">
+                            找不到符合的地點，請嘗試更具體的地名或英文名稱。
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>

@@ -12,14 +12,25 @@ import {
   ChevronLeft,
   ChevronRight,
   Camera,
+  Search,
 } from 'lucide-react';
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
 import { findMatchingTripDay } from '../lib/tripDateMatch';
-import type { Companion, CreateFootprintInput, Footprint, PhotoItem, Trip } from '../../shared/types';
+import type {
+  Companion,
+  Coordinates,
+  CreateFootprintInput,
+  Footprint,
+  PhotoItem,
+  Trip,
+  WeatherInfo,
+} from '../../shared/types';
 
 export interface PolaroidModalProps {
   footprint: Footprint;
+  stack?: Footprint[];
+  onSelectStackFootprint?: (footprint: Footprint) => void;
   companions?: Companion[];
   trips?: Trip[];
   onClose: () => void;
@@ -29,66 +40,182 @@ export interface PolaroidModalProps {
 
 export function PolaroidModal({
   footprint,
+  stack,
+  onSelectStackFootprint,
   companions = [],
   trips = [],
   onClose,
   onDelete,
   onUpdate,
 }: PolaroidModalProps): React.ReactElement {
+  const stackItems = React.useMemo(
+    () => (stack && stack.length > 1 ? stack : [footprint]),
+    [stack, footprint]
+  );
+  const isStacked = stackItems.length > 1;
+
+  const [activeStackIndex, setActiveStackIndex] = useState(() => {
+    const idx = stackItems.findIndex((f) => f.id === footprint.id);
+    return idx >= 0 ? idx : 0;
+  });
+
+  useEffect(() => {
+    const idx = stackItems.findIndex((f) => f.id === footprint.id);
+    setActiveStackIndex(idx >= 0 ? idx : 0);
+  }, [footprint.id, stackItems]);
+
+  const activeFootprint = stackItems[activeStackIndex] ?? footprint;
+
+  const touchStartRef = React.useRef<{ x: number; y: number; locked: 'x' | 'y' | null } | null>(
+    null
+  );
+  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+
   const [photoIndex, setPhotoIndex] = useState(0);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const [editTitle, setEditTitle] = useState(footprint.title);
-  const [editVisitedAt, setEditVisitedAt] = useState(footprint.visitedAt.slice(0, 10));
-  const [editCityName, setEditCityName] = useState(footprint.cityName);
-  const [editCountryName, setEditCountryName] = useState(footprint.countryName);
-  const [editNote, setEditNote] = useState(footprint.note);
-  const [editRating, setEditRating] = useState<number | null>(footprint.rating);
-  const [editPhotos, setEditPhotos] = useState<PhotoItem[]>(footprint.photos);
+  const [editTitle, setEditTitle] = useState(activeFootprint.title);
+  const [editVisitedAt, setEditVisitedAt] = useState(activeFootprint.visitedAt.slice(0, 10));
+  const [editCoordinates, setEditCoordinates] = useState<Coordinates>(activeFootprint.coordinates);
+  const [editCountryCode, setEditCountryCode] = useState(activeFootprint.countryCode);
+  const [editCityName, setEditCityName] = useState(activeFootprint.cityName);
+  const [editCountryName, setEditCountryName] = useState(activeFootprint.countryName);
+  const [editWeather, setEditWeather] = useState<WeatherInfo | null>(activeFootprint.weather);
+  const [locationChanged, setLocationChanged] = useState(false);
+  const [locSearchQuery, setLocSearchQuery] = useState('');
+  const [locSearching, setLocSearching] = useState(false);
+  const [locSearchEmpty, setLocSearchEmpty] = useState(false);
+  const [locSearchResults, setLocSearchResults] = useState<
+    Array<{
+      title: string;
+      displayName: string;
+      coordinates: Coordinates;
+      countryCode: string;
+      countryName: string;
+      cityName: string;
+    }>
+  >([]);
+  const [editNote, setEditNote] = useState(activeFootprint.note);
+  const [editRating, setEditRating] = useState<number | null>(activeFootprint.rating);
+  const [editPhotos, setEditPhotos] = useState<PhotoItem[]>(activeFootprint.photos);
   const [editCompanionIds, setEditCompanionIds] = useState<string[]>(
-    footprint.companions.map((c) => c.id)
+    activeFootprint.companions.map((c) => c.id)
   );
-  const [editTripId, setEditTripId] = useState<string>(footprint.tripId ?? '');
-  const [editTripDayId, setEditTripDayId] = useState<string>(footprint.tripDayId ?? '');
+  const [editTripId, setEditTripId] = useState<string>(activeFootprint.tripId ?? '');
+  const [editTripDayId, setEditTripDayId] = useState<string>(activeFootprint.tripDayId ?? '');
 
-  function resetDraftFromFootprint() {
-    setEditTitle(footprint.title);
-    setEditVisitedAt(footprint.visitedAt.slice(0, 10));
-    setEditCityName(footprint.cityName);
-    setEditCountryName(footprint.countryName);
-    setEditNote(footprint.note);
-    setEditRating(footprint.rating);
-    setEditPhotos(footprint.photos);
-    setEditCompanionIds(footprint.companions.map((c) => c.id));
-    setEditTripId(footprint.tripId ?? '');
-    setEditTripDayId(footprint.tripDayId ?? '');
+  function resetDraftFromFootprint(target: Footprint = activeFootprint) {
+    setEditTitle(target.title);
+    setEditVisitedAt(target.visitedAt.slice(0, 10));
+    setEditCoordinates(target.coordinates);
+    setEditCountryCode(target.countryCode);
+    setEditCityName(target.cityName);
+    setEditCountryName(target.countryName);
+    setEditWeather(target.weather);
+    setLocationChanged(false);
+    setLocSearchQuery('');
+    setLocSearching(false);
+    setLocSearchEmpty(false);
+    setLocSearchResults([]);
+    setEditNote(target.note);
+    setEditRating(target.rating);
+    setEditPhotos(target.photos);
+    setEditCompanionIds(target.companions.map((c) => c.id));
+    setEditTripId(target.tripId ?? '');
+    setEditTripDayId(target.tripDayId ?? '');
   }
 
   useEffect(() => {
     setPhotoIndex(0);
     setConfirmingDelete(false);
     setEditing(false);
-    resetDraftFromFootprint();
-  }, [footprint]);
+    setSwipeOffsetX(0);
+    resetDraftFromFootprint(activeFootprint);
+  }, [activeFootprint]);
+
+  const navigateStack = React.useCallback(
+    (nextIndex: number) => {
+      if (!isStacked || editing) return;
+      const wrapped = ((nextIndex % stackItems.length) + stackItems.length) % stackItems.length;
+      setActiveStackIndex(wrapped);
+      const nextFp = stackItems[wrapped];
+      if (nextFp) {
+        onSelectStackFootprint?.(nextFp);
+      }
+    },
+    [isStacked, editing, stackItems, onSelectStackFootprint]
+  );
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (editing) return;
       if (e.key === 'Escape') {
         onClose();
-      } else if (e.key === 'ArrowLeft' && footprint.photos.length > 1) {
-        setPhotoIndex((i) => (i - 1 + footprint.photos.length) % footprint.photos.length);
-      } else if (e.key === 'ArrowRight' && footprint.photos.length > 1) {
-        setPhotoIndex((i) => (i + 1) % footprint.photos.length);
+      } else if (e.key === 'ArrowLeft') {
+        if (isStacked) {
+          navigateStack(activeStackIndex - 1);
+        } else if (activeFootprint.photos.length > 1) {
+          setPhotoIndex(
+            (i) => (i - 1 + activeFootprint.photos.length) % activeFootprint.photos.length
+          );
+        }
+      } else if (e.key === 'ArrowRight') {
+        if (isStacked) {
+          navigateStack(activeStackIndex + 1);
+        } else if (activeFootprint.photos.length > 1) {
+          setPhotoIndex((i) => (i + 1) % activeFootprint.photos.length);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, footprint.photos.length, onClose]);
+  }, [editing, isStacked, activeStackIndex, navigateStack, activeFootprint.photos.length, onClose]);
 
-  const activePhotos = editing ? editPhotos : footprint.photos;
+  function handleCardTouchStart(e: React.TouchEvent<HTMLDivElement>) {
+    if (!isStacked || editing || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    touchStartRef.current = { x: t.clientX, y: t.clientY, locked: null };
+  }
+
+  function handleCardTouchMove(e: React.TouchEvent<HTMLDivElement>) {
+    if (!isStacked || editing || !touchStartRef.current || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    const dx = t.clientX - touchStartRef.current.x;
+    const dy = t.clientY - touchStartRef.current.y;
+    if (!touchStartRef.current.locked) {
+      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        touchStartRef.current.locked = 'x';
+      } else if (Math.abs(dy) > 10) {
+        touchStartRef.current.locked = 'y';
+      }
+    }
+    if (touchStartRef.current.locked === 'x') {
+      const clamped = Math.max(-110, Math.min(110, dx * 0.65));
+      setSwipeOffsetX(clamped);
+    }
+  }
+
+  function handleCardTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
+    if (!isStacked || editing || !touchStartRef.current) return;
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    const endTouch = e.changedTouches[0];
+    setSwipeOffsetX(0);
+    if (!endTouch) return;
+    const dx = endTouch.clientX - start.x;
+    const dy = endTouch.clientY - start.y;
+    if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+      if (dx < 0) {
+        navigateStack(activeStackIndex + 1);
+      } else {
+        navigateStack(activeStackIndex - 1);
+      }
+    }
+  }
+
+  const activePhotos = editing ? editPhotos : activeFootprint.photos;
   const currentPhoto = activePhotos[photoIndex] ?? activePhotos[0] ?? null;
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
@@ -115,10 +242,63 @@ export function PolaroidModal({
     }
   }
 
+  async function handleLocationSearch() {
+    if (!locSearchQuery.trim()) return;
+    setLocSearching(true);
+    setLocSearchEmpty(false);
+    try {
+      const results = await api.searchPlaces(locSearchQuery);
+      setLocSearchResults(results);
+      setLocSearchEmpty(results.length === 0);
+    } catch {
+      setLocSearchResults([]);
+      setLocSearchEmpty(true);
+    } finally {
+      setLocSearching(false);
+    }
+  }
+
+  async function handleSelectNewLocation(place: {
+    title: string;
+    displayName: string;
+    coordinates: Coordinates;
+    countryCode: string;
+    countryName: string;
+    cityName: string;
+  }) {
+    setEditCoordinates(place.coordinates);
+    if (place.countryCode) setEditCountryCode(place.countryCode);
+    if (place.countryName) setEditCountryName(place.countryName);
+    if (place.cityName) setEditCityName(place.cityName);
+    setLocationChanged(true);
+    setLocSearchResults([]);
+    setLocSearchEmpty(false);
+    try {
+      const enriched = await api.enrich(
+        place.coordinates,
+        editVisitedAt || activeFootprint.visitedAt
+      );
+      if (enriched.weather) setEditWeather(enriched.weather);
+      if (enriched.geo) {
+        if (!place.countryCode && enriched.geo.countryCode) {
+          setEditCountryCode(enriched.geo.countryCode);
+        }
+        if (!place.countryName && enriched.geo.countryName) {
+          setEditCountryName(enriched.geo.countryName);
+        }
+        if (!place.cityName && enriched.geo.cityName) {
+          setEditCityName(enriched.geo.cityName);
+        }
+      }
+    } catch {
+      // Keep manually selected coordinates even when offline
+    }
+  }
+
   async function handleSaveEdit(e: React.FormEvent) {
     e.preventDefault();
     if (!onUpdate) return;
-    const trimmedTitle = editTitle.trim() || footprint.title;
+    const trimmedTitle = editTitle.trim() || activeFootprint.title;
     setSaving(true);
     try {
       const selectedTrip = trips.find((t) => t.id === editTripId) ?? null;
@@ -129,7 +309,7 @@ export function PolaroidModal({
         : null;
       const patch: Partial<CreateFootprintInput> = {
         title: trimmedTitle,
-        visitedAt: editVisitedAt || footprint.visitedAt,
+        visitedAt: editVisitedAt || activeFootprint.visitedAt,
         cityName: editCityName.trim(),
         countryName: editCountryName.trim(),
         note: editNote,
@@ -137,30 +317,35 @@ export function PolaroidModal({
         photos: editPhotos,
         companionIds: editCompanionIds,
       };
-      if (trips.length > 0 || footprint.tripId) {
+      if (locationChanged) {
+        patch.coordinates = editCoordinates;
+        patch.countryCode = editCountryCode;
+        patch.weather = editWeather;
+      }
+      if (trips.length > 0 || activeFootprint.tripId) {
         patch.tripId = editTripId || null;
         patch.tripDayId = resolvedTripDayId;
       }
-      await onUpdate(footprint.id, patch);
+      await onUpdate(activeFootprint.id, patch);
       setEditing(false);
     } finally {
       setSaving(false);
     }
   }
 
-  const linkedTrip = trips.find((t) => t.id === footprint.tripId) ?? null;
+  const linkedTrip = trips.find((t) => t.id === activeFootprint.tripId) ?? null;
   const linkedTripDay =
-    linkedTrip?.days.find((d) => d.id === footprint.tripDayId) ?? null;
+    linkedTrip?.days.find((d) => d.id === activeFootprint.tripDayId) ?? null;
   const editingTripObj = trips.find((t) => t.id === editTripId) ?? null;
 
   const allAvailableCompanions = React.useMemo(() => {
     const map = new Map<string, Companion>();
     for (const c of companions) map.set(c.id, c);
-    for (const c of footprint.companions) {
+    for (const c of activeFootprint.companions) {
       if (!map.has(c.id)) map.set(c.id, c);
     }
     return Array.from(map.values());
-  }, [companions, footprint.companions]);
+  }, [companions, activeFootprint.companions]);
 
   return (
     <div
@@ -168,20 +353,109 @@ export function PolaroidModal({
       onClick={onClose}
     >
       <div
-        className={`relative w-full max-w-md polaroid rounded-sm p-4 pb-7 border border-line transition my-6 ${
-          editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
-        }`}
+        className="relative w-full max-w-md my-6 flex flex-col items-center"
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Stack Navigation Bar (when multiple nearby/same-spot polaroids are stacked) */}
+        {isStacked && !editing && (
+          <div className="w-full mb-3 flex items-center justify-between gap-2 px-3 py-1.5 rounded-full bg-surface/92 border border-line shadow-sm backdrop-blur-md text-xs">
+            <button
+              type="button"
+              aria-label="上一張拍立得"
+              onClick={() => navigateStack(activeStackIndex - 1)}
+              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-ink hover:bg-surface-2 transition cursor-pointer font-semibold"
+            >
+              <ChevronLeft className="w-4 h-4" />
+              <span>上一張</span>
+            </button>
+
+            <div className="flex flex-col items-center min-w-0">
+              <span
+                data-testid="polaroid-stack-counter"
+                className="font-bold text-ink tabular-nums"
+              >
+                {activeStackIndex + 1} / {stackItems.length}
+              </span>
+              <span className="text-[10px] text-ink-soft leading-none">左右滑動切換同區拍立得</span>
+            </div>
+
+            <button
+              type="button"
+              aria-label="下一張拍立得"
+              onClick={() => navigateStack(activeStackIndex + 1)}
+              className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full text-ink hover:bg-surface-2 transition cursor-pointer font-semibold"
+            >
+              <span>下一張</span>
+              <ChevronRight className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <div className="relative w-full">
+          {/* Desktop side arrows for quick stack browsing */}
+          {isStacked && !editing && (
+            <>
+              <button
+                type="button"
+                aria-label="切換上一張拍立得"
+                onClick={() => navigateStack(activeStackIndex - 1)}
+                className="hidden sm:flex items-center justify-center absolute -left-13 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-surface/92 hover:bg-surface border border-line text-ink shadow-md transition cursor-pointer"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                aria-label="切換下一張拍立得"
+                onClick={() => navigateStack(activeStackIndex + 1)}
+                className="hidden sm:flex items-center justify-center absolute -right-13 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-surface/92 hover:bg-surface border border-line text-ink shadow-md transition cursor-pointer"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+            </>
+          )}
+
+          {/* Subtle stacked polaroid edges behind the active card */}
+          {isStacked && !editing && (
+            <>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 polaroid rounded-sm border border-line/70 opacity-70 translate-x-2 translate-y-1.5 rotate-[1.8deg]"
+              />
+              {stackItems.length > 2 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 polaroid rounded-sm border border-line/60 opacity-50 -translate-x-2 translate-y-2 rotate-[-2.2deg]"
+                />
+              )}
+            </>
+          )}
+
+          <div
+            data-testid="polaroid-modal-card"
+            onTouchStart={handleCardTouchStart}
+            onTouchMove={handleCardTouchMove}
+            onTouchEnd={handleCardTouchEnd}
+            style={
+              swipeOffsetX !== 0
+                ? {
+                    transform: `translateX(${swipeOffsetX}px) rotate(${swipeOffsetX * 0.03}deg)`,
+                    transition: 'none',
+                  }
+                : undefined
+            }
+            className={`relative z-10 w-full polaroid rounded-sm p-4 pb-7 border border-line transition-transform duration-200 ${
+              editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
+            }`}
+          >
         {/* Top Controls */}
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-1.5 text-xs font-medium text-paper-ink/70 min-w-0">
             <MapPin className="w-3.5 h-3.5 text-accent shrink-0" />
             <span className="truncate">
-              {[footprint.cityName, footprint.countryName || footprint.countryCode]
+              {[activeFootprint.cityName, activeFootprint.countryName || activeFootprint.countryCode]
                 .filter(Boolean)
                 .join(' · ') ||
-                `${footprint.coordinates.lat.toFixed(3)}, ${footprint.coordinates.lng.toFixed(3)}`}
+                `${activeFootprint.coordinates.lat.toFixed(3)}, ${activeFootprint.coordinates.lng.toFixed(3)}`}
             </span>
           </div>
 
@@ -191,7 +465,7 @@ export function PolaroidModal({
                 type="button"
                 aria-label="編輯足跡"
                 onClick={() => {
-                  resetDraftFromFootprint();
+                  resetDraftFromFootprint(activeFootprint);
                   setEditing(true);
                 }}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-accent bg-accent/12 hover:bg-accent/20 transition cursor-pointer"
@@ -220,7 +494,7 @@ export function PolaroidModal({
                   aria-label="確認刪除"
                   onClick={() => {
                     setConfirmingDelete(false);
-                    onDelete(footprint.id);
+                    onDelete(activeFootprint.id);
                   }}
                   className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white hover:opacity-90 transition cursor-pointer"
                 >
@@ -253,23 +527,23 @@ export function PolaroidModal({
           {currentPhoto ? (
             <img
               src={currentPhoto.url}
-              alt={footprint.title}
+              alt={activeFootprint.title}
               className="w-full h-full object-cover"
             />
           ) : (
             <div className="flex flex-col items-center justify-center text-ink-soft p-6 text-center">
               <Tent className="w-10 h-10 text-accent mb-2 opacity-85" />
-              <span className="font-display text-sm font-medium text-ink">{footprint.title}</span>
+              <span className="font-display text-sm font-medium text-ink">{activeFootprint.title}</span>
               <span className="text-xs text-ink-faint mt-1">已解鎖地標回憶</span>
             </div>
           )}
 
           {/* Weather Stamp Overlay */}
-          {footprint.weather && (
+          {activeFootprint.weather && (
             <div className="absolute top-3 right-3 bg-paper/90 backdrop-blur-md text-paper-ink px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 shadow-sm">
-              <span>{footprint.weather.icon}</span>
-              <span>{footprint.weather.tempC}°C</span>
-              <span className="opacity-75">{footprint.weather.conditionText}</span>
+              <span>{activeFootprint.weather.icon}</span>
+              <span>{activeFootprint.weather.tempC}°C</span>
+              <span className="opacity-75">{activeFootprint.weather.conditionText}</span>
             </div>
           )}
 
@@ -279,9 +553,10 @@ export function PolaroidModal({
               <button
                 type="button"
                 aria-label="上一張照片"
-                onClick={() =>
-                  setPhotoIndex((i) => (i - 1 + activePhotos.length) % activePhotos.length)
-                }
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPhotoIndex((i) => (i - 1 + activePhotos.length) % activePhotos.length);
+                }}
                 className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
@@ -289,7 +564,10 @@ export function PolaroidModal({
               <button
                 type="button"
                 aria-label="下一張照片"
-                onClick={() => setPhotoIndex((i) => (i + 1) % activePhotos.length)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setPhotoIndex((i) => (i + 1) % activePhotos.length);
+                }}
                 className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -299,7 +577,10 @@ export function PolaroidModal({
                   <button
                     key={p.id}
                     type="button"
-                    onClick={() => setPhotoIndex(idx)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPhotoIndex(idx);
+                    }}
                     className={`w-2 h-2 rounded-full transition cursor-pointer ${
                       idx === photoIndex ? 'bg-accent scale-125' : 'bg-paper/70'
                     }`}
@@ -347,6 +628,69 @@ export function PolaroidModal({
                   className="field w-full px-2.5 py-1.5 text-xs"
                 />
               </div>
+            </div>
+
+            {/* Location Re-search by Place Name */}
+            <div className="bg-surface-2/65 border border-line rounded-xl p-2.5 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-[11px] font-semibold text-paper-ink/75 flex items-center gap-1">
+                  <MapPin className="w-3 h-3 text-accent" />
+                  <span>更改地圖定位（輸入地名重新搜尋）</span>
+                </label>
+                <span className="text-[10px] text-paper-ink/55 tabular-nums">
+                  {locationChanged ? '✓ 已更新：' : ''}
+                  {editCoordinates.lat.toFixed(4)}, {editCoordinates.lng.toFixed(4)}
+                </span>
+              </div>
+
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  aria-label="重新搜尋定位地名"
+                  value={locSearchQuery}
+                  onChange={(e) => setLocSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleLocationSearch();
+                    }
+                  }}
+                  placeholder="輸入地名重新搜尋（如：大阪城、台北101）..."
+                  className="field flex-1 px-2.5 py-1.5 text-xs"
+                />
+                <button
+                  type="button"
+                  aria-label="搜尋定位"
+                  disabled={locSearching}
+                  onClick={handleLocationSearch}
+                  className="btn-soft px-2.5 py-1.5 text-xs shrink-0"
+                >
+                  <Search className="w-3.5 h-3.5 text-accent" />
+                  <span>{locSearching ? '搜尋中' : '搜尋'}</span>
+                </button>
+              </div>
+
+              {locSearchResults.length > 0 && (
+                <div className="bg-surface border border-line rounded-lg overflow-hidden divide-y divide-line max-h-36 overflow-y-auto">
+                  {locSearchResults.map((item, idx) => (
+                    <button
+                      key={`${item.coordinates.lat}-${item.coordinates.lng}-${idx}`}
+                      type="button"
+                      onClick={() => handleSelectNewLocation(item)}
+                      className="w-full text-left px-2.5 py-1.5 hover:bg-surface-2 transition flex flex-col cursor-pointer"
+                    >
+                      <span className="text-xs font-semibold text-accent">{item.title}</span>
+                      <span className="text-[10px] text-ink-soft truncate">{item.displayName}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {locSearchEmpty && (
+                <p className="text-[11px] text-paper-ink/60">
+                  找不到符合的地點，請換個關鍵字試試。
+                </p>
+              )}
             </div>
 
             <div className="grid grid-cols-2 gap-2.5">
@@ -545,10 +889,10 @@ export function PolaroidModal({
               <button
                 type="button"
                 onClick={() => {
-                  resetDraftFromFootprint();
+                  resetDraftFromFootprint(activeFootprint);
                   setPhotoIndex((prev) =>
-                    footprint.photos.length > 0
-                      ? Math.min(prev, footprint.photos.length - 1)
+                    activeFootprint.photos.length > 0
+                      ? Math.min(prev, activeFootprint.photos.length - 1)
                       : 0
                   );
                   setEditing(false);
@@ -571,20 +915,20 @@ export function PolaroidModal({
           <div className="px-2 space-y-3">
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-display text-xl font-bold text-paper-ink tracking-tight">
-                {footprint.title}
+                {activeFootprint.title}
               </h3>
-              {footprint.rating !== null && (
+              {activeFootprint.rating !== null && (
                 <div className="flex items-center gap-0.5 text-sun shrink-0">
-                  {Array.from({ length: footprint.rating }).map((_, idx) => (
+                  {Array.from({ length: activeFootprint.rating }).map((_, idx) => (
                     <Star key={idx} className="w-4 h-4 fill-sun text-sun" />
                   ))}
                 </div>
               )}
             </div>
 
-            {footprint.note && (
+            {activeFootprint.note && (
               <p className="text-paper-ink/85 text-sm leading-relaxed whitespace-pre-wrap bg-paper-ink/5 p-3 rounded-lg border-l-2 border-accent">
-                {footprint.note}
+                {activeFootprint.note}
               </p>
             )}
 
@@ -607,7 +951,7 @@ export function PolaroidModal({
                   <button
                     type="button"
                     onClick={() => {
-                      resetDraftFromFootprint();
+                      resetDraftFromFootprint(activeFootprint);
                       setEditing(true);
                     }}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent/12 hover:bg-accent/20 text-accent transition cursor-pointer"
@@ -623,13 +967,13 @@ export function PolaroidModal({
             <div className="pt-2 border-t border-paper-ink/15 flex items-center justify-between flex-wrap gap-2 text-xs text-paper-ink/70">
               <div className="flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-paper-ink/50" />
-                <span>{footprint.visitedAt.slice(0, 10)}</span>
+                <span>{activeFootprint.visitedAt.slice(0, 10)}</span>
               </div>
 
-              {footprint.companions.length > 0 && (
+              {activeFootprint.companions.length > 0 && (
                 <div className="flex items-center gap-1.5 flex-wrap">
                   <Users className="w-3.5 h-3.5 text-paper-ink/50" />
-                  {footprint.companions.map((c) => (
+                  {activeFootprint.companions.map((c) => (
                     <span
                       key={c.id}
                       className="px-2 py-0.5 rounded-full bg-accent/15 text-paper-ink font-medium"
@@ -640,6 +984,27 @@ export function PolaroidModal({
                 </div>
               )}
             </div>
+          </div>
+        )}
+          </div>
+        </div>
+
+        {/* Stack Dot Indicators */}
+        {isStacked && !editing && (
+          <div className="mt-3.5 flex items-center justify-center gap-1.5 flex-wrap max-w-xs">
+            {stackItems.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                aria-label={`切換至第 ${idx + 1} 張：${item.title}`}
+                onClick={() => navigateStack(idx)}
+                className={`h-2 rounded-full transition-all cursor-pointer ${
+                  idx === activeStackIndex
+                    ? 'w-5 bg-accent shadow-xs'
+                    : 'w-2 bg-surface/75 hover:bg-surface'
+                }`}
+              />
+            ))}
           </div>
         )}
       </div>

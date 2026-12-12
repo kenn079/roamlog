@@ -56,6 +56,8 @@ export function CheckInModal({
     }>
   >([]);
   const [searching, setSearching] = useState(false);
+  const [searchEmpty, setSearchEmpty] = useState(false);
+  const [hasManualLocation, setHasManualLocation] = useState(Boolean(initialCoordinates));
 
   const [title, setTitle] = useState(initialTitle ?? '');
   const [coordinates, setCoordinates] = useState<Coordinates>(
@@ -104,9 +106,11 @@ export function CheckInModal({
   async function handleSearch() {
     if (!searchQuery.trim()) return;
     setSearching(true);
+    setSearchEmpty(false);
     try {
       const list = await api.searchPlaces(searchQuery);
       setSearchResults(list);
+      setSearchEmpty(list.length === 0);
     } finally {
       setSearching(false);
     }
@@ -120,12 +124,14 @@ export function CheckInModal({
     countryName: string;
     cityName: string;
   }) {
-    setTitle(place.title);
+    setTitle((prev) => prev || place.title);
     setCoordinates(place.coordinates);
     setCountryCode(place.countryCode);
     setCountryName(place.countryName);
     setCityName(place.cityName);
+    setHasManualLocation(true);
     setSearchResults([]);
+    setSearchEmpty(false);
     await triggerEnrich(place.coordinates, visitedAt);
   }
 
@@ -137,6 +143,7 @@ export function CheckInModal({
         lng: Number(pos.coords.longitude.toFixed(6)),
       };
       setCoordinates(coords);
+      setHasManualLocation(true);
       triggerEnrich(coords, visitedAt);
     });
   }
@@ -155,7 +162,7 @@ export function CheckInModal({
               appliedExifDate = true;
               setMonthOnlyMode(false);
               setVisitedAt(exifDate);
-              if (meta.coordinates && !initialCoordinates) {
+              if (meta.coordinates && !hasManualLocation) {
                 setCoordinates(meta.coordinates);
                 triggerEnrich(meta.coordinates, exifDate);
               } else {
@@ -166,7 +173,7 @@ export function CheckInModal({
                 const matched = findMatchingTripDay(tripObj, exifDate);
                 if (matched) setSelectedTripDayId(matched.id);
               }
-            } else if (meta.coordinates && !initialCoordinates) {
+            } else if (meta.coordinates && !hasManualLocation) {
               setCoordinates(meta.coordinates);
               triggerEnrich(meta.coordinates, visitedAt);
             }
@@ -277,6 +284,12 @@ export function CheckInModal({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleSearch();
+                }
+              }}
               placeholder="搜尋地標名稱（如：清水寺、巴黎鐵塔）..."
               className="field flex-1 px-3.5 py-2 text-sm"
             />
@@ -313,6 +326,12 @@ export function CheckInModal({
                 </button>
               ))}
             </div>
+          )}
+
+          {searchEmpty && (
+            <p className="mt-1.5 text-xs text-ink-soft px-1">
+              找不到符合的地點，請嘗試其他關鍵字。
+            </p>
           )}
         </div>
 

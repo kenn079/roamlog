@@ -163,6 +163,7 @@ export function App(): React.ReactElement {
   }
 
   const [selectedFootprint, setSelectedFootprint] = useState<Footprint | null>(null);
+  const [selectedFootprintStack, setSelectedFootprintStack] = useState<Footprint[]>([]);
   const [selectedWish, setSelectedWish] = useState<Wish | null>(null);
   const [fulfillingWish, setFulfillingWish] = useState<Wish | null>(null);
   const [routeCoordinates, setRouteCoordinates] = useState<Coordinates[]>([]);
@@ -188,7 +189,16 @@ export function App(): React.ReactElement {
     }
   });
 
-  const handleSelectFootprint = useCallback((fp: Footprint) => setSelectedFootprint(fp), []);
+  const handleSelectFootprint = useCallback((fp: Footprint) => {
+    setSelectedFootprintStack([fp]);
+    setSelectedFootprint(fp);
+  }, []);
+
+  const handleSelectFootprintCluster = useCallback((cluster: Footprint[]) => {
+    if (cluster.length === 0) return;
+    setSelectedFootprintStack(cluster);
+    setSelectedFootprint(cluster[0]);
+  }, []);
 
   async function loadAll(currentFilter: FootprintFilter = filter) {
     try {
@@ -448,6 +458,7 @@ export function App(): React.ReactElement {
     }
     const updated = await api.updateFootprint(id, patch);
     setSelectedFootprint(updated);
+    setSelectedFootprintStack((prev) => prev.map((item) => (item.id === id ? updated : item)));
     await loadAll(filter);
     if (firebaseUser) {
       await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
@@ -506,7 +517,14 @@ export function App(): React.ReactElement {
       }
     }
     await api.deleteFootprint(id);
-    setSelectedFootprint(null);
+    setSelectedFootprintStack((prev) => {
+      const remaining = prev.filter((item) => item.id !== id);
+      setSelectedFootprint((curr) => {
+        if (!curr || curr.id !== id) return curr;
+        return remaining[0] ?? null;
+      });
+      return remaining;
+    });
     await loadAll(filter);
     if (firebaseUser) {
       await deleteFromFirebase(firebaseUser.uid, 'footprints', id);
@@ -1066,6 +1084,7 @@ export function App(): React.ReactElement {
                 illuminationMode={illuminationMode}
                 showGallery={false}
                 onSelectFootprint={handleSelectFootprint}
+                onSelectFootprintCluster={handleSelectFootprintCluster}
                 onSelectWish={(w) => setSelectedWish(w)}
                 onDeleteFootprint={handleDeleteFootprint}
                 onMapClick={(coords) => {
@@ -1303,9 +1322,14 @@ export function App(): React.ReactElement {
       {selectedFootprint && (
         <PolaroidModal
           footprint={selectedFootprint}
+          stack={selectedFootprintStack}
+          onSelectStackFootprint={(fp) => setSelectedFootprint(fp)}
           companions={companions}
           trips={trips}
-          onClose={() => setSelectedFootprint(null)}
+          onClose={() => {
+            setSelectedFootprint(null);
+            setSelectedFootprintStack([]);
+          }}
           onDelete={handleDeleteFootprint}
           onUpdate={handleUpdateFootprint}
         />

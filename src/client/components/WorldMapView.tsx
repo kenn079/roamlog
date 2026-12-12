@@ -7,6 +7,7 @@ import type { Theme } from '../lib/theme';
 import type { Coordinates, Footprint, IlluminationMode, Wish, Trail } from '../../shared/types';
 import { generateFogMaskGeoJSON, getFogLayerStyle, generateFlightArcsGeoJSON, generateTrailsGeoJSON } from './FogLayer';
 import { extractFlightArcsFromFootprints } from '../lib/flightArcs';
+import { clusterFootprints, getClusterSignature } from '../lib/markerClusters';
 
 export interface WorldMapViewProps {
   footprints: Footprint[];
@@ -17,6 +18,7 @@ export interface WorldMapViewProps {
   theme?: Theme;
   illuminationMode?: IlluminationMode;
   onSelectFootprint: (footprint: Footprint) => void;
+  onSelectFootprintCluster?: (footprints: Footprint[]) => void;
   onSelectWish?: (wish: Wish) => void;
   onDeleteFootprint?: (id: string) => void;
   onMapClick?: (coords: Coordinates) => void;
@@ -130,16 +132,43 @@ const COUNTRIES_GEOJSON_URL =
 
 export function createFootprintMarkerElement(
   fp: Footprint,
-  onSelectFootprint: (footprint: Footprint) => void
+  onSelectFootprint: (footprint: Footprint) => void,
+  clusterFootprints?: Footprint[],
+  onSelectFootprintCluster?: (footprints: Footprint[]) => void
 ): HTMLButtonElement {
+  const stack = clusterFootprints && clusterFootprints.length > 0 ? clusterFootprints : [fp];
+  const stackCount = stack.length;
+
   const el = document.createElement('button');
   el.type = 'button';
   el.className = 'group relative flex flex-col items-center focus:outline-none cursor-pointer';
-  el.title = fp.title;
+  el.title =
+    stackCount > 1 ? `${fp.title}（共 ${stackCount} 張拍立得，點擊左右滑動瀏覽）` : fp.title;
+
+  const stackWrapper = document.createElement('div');
+  stackWrapper.className = 'map-polaroid-marker relative flex flex-col items-center';
+
+  if (stackCount > 2) {
+    const backCard2 = document.createElement('div');
+    backCard2.setAttribute('aria-hidden', 'true');
+    backCard2.className =
+      'absolute inset-0 w-8 h-9 rounded-xs polaroid border border-line/80 shadow-xs pointer-events-none';
+    backCard2.style.transform = 'translate(3px, -2px) rotate(7deg)';
+    stackWrapper.appendChild(backCard2);
+  }
+
+  if (stackCount > 1) {
+    const backCard1 = document.createElement('div');
+    backCard1.setAttribute('aria-hidden', 'true');
+    backCard1.className =
+      'absolute inset-0 w-8 h-9 rounded-xs polaroid border border-line/90 shadow-xs pointer-events-none';
+    backCard1.style.transform = 'translate(-2.5px, -1.5px) rotate(-6deg)';
+    stackWrapper.appendChild(backCard1);
+  }
 
   const card = document.createElement('div');
   card.className =
-    'map-polaroid-marker w-8 h-9 rounded-xs polaroid p-0.5 border border-line flex flex-col items-center justify-between overflow-hidden shadow-xs';
+    'relative z-10 w-8 h-9 rounded-xs polaroid p-0.5 border border-line flex flex-col items-center justify-between overflow-hidden shadow-xs';
 
   const thumb = fp.photos[0]?.url;
   if (thumb) {
@@ -163,15 +192,30 @@ export function createFootprintMarkerElement(
   label.textContent = fp.title;
   card.appendChild(label);
 
-  const pinTip = document.createElement('div');
-  pinTip.className = 'w-1.5 h-1.5 bg-accent rotate-45 -mt-0.5 shadow-xs';
+  stackWrapper.appendChild(card);
 
-  el.appendChild(card);
-  el.appendChild(pinTip);
+  if (stackCount > 1) {
+    const badge = document.createElement('span');
+    badge.dataset.testid = 'map-cluster-badge';
+    badge.className =
+      'absolute -top-1.5 -right-1.5 z-20 min-w-[15px] h-[15px] px-1 rounded-full bg-accent text-on-accent text-[8px] font-extrabold leading-none flex items-center justify-center shadow-xs border border-paper';
+    badge.textContent = String(stackCount);
+    stackWrapper.appendChild(badge);
+  }
+
+  const pinTip = document.createElement('div');
+  pinTip.className = 'relative z-10 w-1.5 h-1.5 bg-accent rotate-45 -mt-0.5 shadow-xs';
+  stackWrapper.appendChild(pinTip);
+
+  el.appendChild(stackWrapper);
 
   el.addEventListener('click', (ev) => {
     ev.stopPropagation();
-    onSelectFootprint(fp);
+    if (stackCount > 1 && onSelectFootprintCluster) {
+      onSelectFootprintCluster(stack);
+    } else {
+      onSelectFootprint(fp);
+    }
   });
 
   return el;
@@ -243,6 +287,7 @@ export function WorldMapView({
   theme = 'light',
   illuminationMode = 'city',
   onSelectFootprint,
+  onSelectFootprintCluster,
   onSelectWish,
   onDeleteFootprint,
   onMapClick,
@@ -252,7 +297,15 @@ export function WorldMapView({
 }: WorldMapViewProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
-  const markersRef = useRef<maplibregl.Marker[]>([]);
+  const footprintMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const wishMarkersRef = useRef<maplibregl.Marker[]>([]);
+  const lastClusterSigRef = useRef<string>('');
+  const footprintsRef = useRef(footprints);
+  footprintsRef.current = footprints;
+  const onSelectFootprintRef = useRef(onSelectFootprint);
+  onSelectFootprintRef.current = onSelectFootprint;
+  const onSelectFootprintClusterRef = useRef(onSelectFootprintCluster);
+  onSelectFootprintClusterRef.current = onSelectFootprintCluster;
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
 
@@ -880,21 +933,58 @@ export function WorldMapView({
     }
   }, [footprints, fogFootprints, trails, mapReady]);
 
-  // Update Polaroid & Wish markers
+  // Update Polaroid markers dynamically based on map zoom (auto-cluster overlapping/nearby pins)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    markersRef.current.forEach((m) => m.remove());
-    markersRef.current = [];
+    const renderFootprintClusters = (force: boolean) => {
+      const zoom = typeof map.getZoom === 'function' ? map.getZoom() : 2.3;
+      const clusters = clusterFootprints(footprintsRef.current, zoom);
+      const sig = getClusterSignature(clusters);
+      if (!force && sig === lastClusterSigRef.current) return;
+      lastClusterSigRef.current = sig;
 
-    footprints.forEach((fp) => {
-      const el = createFootprintMarkerElement(fp, onSelectFootprint);
-      const marker = new maplibregl.Marker({ element: el })
-        .setLngLat([fp.coordinates.lng, fp.coordinates.lat])
-        .addTo(map);
-      markersRef.current.push(marker);
-    });
+      footprintMarkersRef.current.forEach((m) => m.remove());
+      footprintMarkersRef.current = [];
+
+      clusters.forEach((cluster) => {
+        const el = createFootprintMarkerElement(
+          cluster.primary,
+          onSelectFootprintRef.current,
+          cluster.footprints,
+          onSelectFootprintClusterRef.current
+        );
+        const marker = new maplibregl.Marker({ element: el })
+          .setLngLat([cluster.coordinates.lng, cluster.coordinates.lat])
+          .addTo(map);
+        footprintMarkersRef.current.push(marker);
+      });
+    };
+
+    renderFootprintClusters(true);
+
+    const handleZoomChange = () => renderFootprintClusters(false);
+    if (typeof map.on === 'function') {
+      map.on('zoom', handleZoomChange);
+      map.on('zoomend', handleZoomChange);
+    }
+
+    return () => {
+      if (typeof map.off === 'function') {
+        map.off('zoom', handleZoomChange);
+        map.off('zoomend', handleZoomChange);
+      }
+    };
+  }, [footprints, onSelectFootprint, onSelectFootprintCluster]);
+
+  // Update Wish markers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    wishMarkersRef.current.forEach((m) => m.remove());
+    wishMarkersRef.current = [];
 
     if (wishes && onSelectWish) {
       wishes.forEach((w) => {
@@ -903,10 +993,10 @@ export function WorldMapView({
         const marker = new maplibregl.Marker({ element: el })
           .setLngLat([w.coordinates.lng, w.coordinates.lat])
           .addTo(map);
-        markersRef.current.push(marker);
+        wishMarkersRef.current.push(marker);
       });
     }
-  }, [footprints, wishes, onSelectFootprint, onSelectWish]);
+  }, [wishes, onSelectWish]);
 
   // Project lat/lng to percentage for the non-WebGL interactive fallback map
   function projectToPercent(coords: Coordinates): { x: number; y: number } {
@@ -1067,37 +1157,72 @@ export function WorldMapView({
             )}
           </svg>
 
-          {/* Interactive Polaroid Pins on 2D Fallback Map */}
-          {footprints.map((fp) => {
-            const pos = projectToPercent(fp.coordinates);
+          {/* Interactive Polaroid Pins on 2D Fallback Map (clustered so overlapping spots stay clickable) */}
+          {clusterFootprints(footprints, 1.5).map((cluster) => {
+            const fp = cluster.primary;
+            const stackCount = cluster.footprints.length;
+            const pos = projectToPercent(cluster.coordinates);
             return (
               <button
-                key={fp.id}
+                key={cluster.id}
                 type="button"
+                title={
+                  stackCount > 1
+                    ? `${fp.title}（共 ${stackCount} 張拍立得，點擊左右滑動瀏覽）`
+                    : fp.title
+                }
                 onClick={(ev) => {
                   ev.stopPropagation();
-                  onSelectFootprint(fp);
+                  if (stackCount > 1 && onSelectFootprintCluster) {
+                    onSelectFootprintCluster(cluster.footprints);
+                  } else {
+                    onSelectFootprint(fp);
+                  }
                 }}
                 style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
                 className="absolute -translate-x-1/2 -translate-y-full group flex flex-col items-center cursor-pointer z-10"
               >
-                <div className="map-polaroid-marker w-8 h-9 rounded-xs polaroid p-0.5 border border-line flex flex-col items-center justify-between overflow-hidden shadow-xs">
-                  {fp.photos[0]?.url ? (
-                    <img
-                      src={fp.photos[0].url}
-                      alt={fp.title}
-                      className="w-full h-5.5 object-cover rounded-[1px]"
+                <div className="map-polaroid-marker relative flex flex-col items-center">
+                  {stackCount > 2 && (
+                    <div
+                      aria-hidden="true"
+                      style={{ transform: 'translate(3px, -2px) rotate(7deg)' }}
+                      className="absolute inset-0 w-8 h-9 rounded-xs polaroid border border-line/80 shadow-xs pointer-events-none"
                     />
-                  ) : (
-                    <div className="w-full h-5.5 bg-accent/15 text-accent flex items-center justify-center">
-                      <Tent className="w-3 h-3 text-accent" />
-                    </div>
                   )}
-                  <span className="text-[7px] font-bold text-paper-ink truncate w-full text-center leading-none mt-0.5 px-0.5">
-                    {fp.title}
-                  </span>
+                  {stackCount > 1 && (
+                    <div
+                      aria-hidden="true"
+                      style={{ transform: 'translate(-2.5px, -1.5px) rotate(-6deg)' }}
+                      className="absolute inset-0 w-8 h-9 rounded-xs polaroid border border-line/90 shadow-xs pointer-events-none"
+                    />
+                  )}
+                  <div className="relative z-10 w-8 h-9 rounded-xs polaroid p-0.5 border border-line flex flex-col items-center justify-between overflow-hidden shadow-xs">
+                    {fp.photos[0]?.url ? (
+                      <img
+                        src={fp.photos[0].url}
+                        alt={fp.title}
+                        className="w-full h-5.5 object-cover rounded-[1px]"
+                      />
+                    ) : (
+                      <div className="w-full h-5.5 bg-accent/15 text-accent flex items-center justify-center">
+                        <Tent className="w-3 h-3 text-accent" />
+                      </div>
+                    )}
+                    <span className="text-[7px] font-bold text-paper-ink truncate w-full text-center leading-none mt-0.5 px-0.5">
+                      {fp.title}
+                    </span>
+                  </div>
+                  {stackCount > 1 && (
+                    <span
+                      data-testid="map-cluster-badge"
+                      className="absolute -top-1.5 -right-1.5 z-20 min-w-[15px] h-[15px] px-1 rounded-full bg-accent text-on-accent text-[8px] font-extrabold leading-none flex items-center justify-center shadow-xs border border-paper"
+                    >
+                      {stackCount}
+                    </span>
+                  )}
+                  <div className="relative z-10 w-1.5 h-1.5 bg-accent rotate-45 -mt-0.5 shadow-xs" />
                 </div>
-                <div className="w-1.5 h-1.5 bg-accent rotate-45 -mt-0.5 shadow-xs" />
               </button>
             );
           })}

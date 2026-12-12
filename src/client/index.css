@@ -560,7 +560,7 @@
 .group:focus-within .map-polaroid-marker {
   transform: scale(1.35) !important;
   z-index: 50 !important;
-  box-shadow: 0 8px 20px -3px rgba(0, 0, 0, 0.35) !important;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.32));
 }
 
 .map-wish-marker {

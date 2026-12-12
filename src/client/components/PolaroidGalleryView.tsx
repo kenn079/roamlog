@@ -1,7 +1,108 @@
-import React, { useMemo, useState } from 'react';
-import { MapPin, Trash2, Tent, Search, ArrowUpDown, X } from 'lucide-react';
+import React, { useMemo, useRef, useState } from 'react';
+import { MapPin, Trash2, Tent, Search, ArrowUpDown, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { EmptyCamp, tiltFor } from './CampDecor';
 import type { Footprint } from '../../shared/types';
+
+export type GalleryZoomTier = 'large' | 'medium' | 'small';
+
+const ZOOM_TIERS: GalleryZoomTier[] = ['large', 'medium', 'small'];
+const ZOOM_STORAGE_KEY = 'roamlog_gallery_zoom';
+
+const ZOOM_TIER_CONFIG: Record<
+  GalleryZoomTier,
+  {
+    label: string;
+    gridClass: string;
+    itemPadClass: string;
+    cordClass: string;
+    cardClass: string;
+    clipOffsetClass: string;
+    clipWidth: number;
+    clipHeight: number;
+    photoWrapClass: string;
+    placeholderIconClass: string;
+    weatherClass: string;
+    titleClass: string;
+    metaClass: string;
+    deleteBtnClass: string;
+    deleteIconClass: string;
+    confirmWrapClass: string;
+  }
+> = {
+  large: {
+    label: '大',
+    gridClass:
+      'grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3 gap-y-5 sm:gap-x-4 sm:gap-y-6',
+    itemPadClass: 'pt-4',
+    cordClass: 'top-[2px] -left-1.5 sm:-left-2 w-[calc(100%+0.75rem)] sm:w-[calc(100%+1rem)] h-3',
+    cardClass: 'p-2 pt-3 pb-3.5',
+    clipOffsetClass: '-top-[16px]',
+    clipWidth: 20,
+    clipHeight: 28,
+    photoWrapClass: 'mb-2',
+    placeholderIconClass: 'w-6 h-6',
+    weatherClass: 'top-1.5 right-1.5 text-[10px] px-1.5 py-0.5',
+    titleClass: 'text-xs',
+    metaClass: 'text-[10px] mt-0.5',
+    deleteBtnClass: 'top-3.5 left-3.5 p-1.5',
+    deleteIconClass: 'w-3.5 h-3.5',
+    confirmWrapClass: 'top-3 left-3 px-1.5 py-0.5',
+  },
+  medium: {
+    label: '中',
+    gridClass:
+      'grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-7 xl:grid-cols-8 gap-x-2 gap-y-4 sm:gap-x-3 sm:gap-y-5',
+    itemPadClass: 'pt-3',
+    cordClass: 'top-[1px] -left-1 sm:-left-1.5 w-[calc(100%+0.5rem)] sm:w-[calc(100%+0.75rem)] h-2.5',
+    cardClass: 'p-1.5 pt-2 pb-2',
+    clipOffsetClass: '-top-[12px]',
+    clipWidth: 15,
+    clipHeight: 21,
+    photoWrapClass: 'mb-1.5',
+    placeholderIconClass: 'w-5 h-5',
+    weatherClass: 'top-1 right-1 text-[9px] px-1 py-0.5',
+    titleClass: 'text-[11px] leading-tight',
+    metaClass: 'text-[9px] mt-0.5 leading-tight',
+    deleteBtnClass: 'top-2.5 left-2.5 p-1',
+    deleteIconClass: 'w-3 h-3',
+    confirmWrapClass: 'top-2 left-2 px-1 py-0.5',
+  },
+  small: {
+    label: '小',
+    gridClass:
+      'grid-cols-4 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-10 xl:grid-cols-12 gap-x-1.5 gap-y-3 sm:gap-x-2 sm:gap-y-3.5',
+    itemPadClass: 'pt-2.5',
+    cordClass: 'top-[1px] -left-[3px] sm:-left-1 w-[calc(100%+0.375rem)] sm:w-[calc(100%+0.5rem)] h-2',
+    cardClass: 'p-1 pt-1.5 pb-1.5',
+    clipOffsetClass: '-top-[10px]',
+    clipWidth: 12,
+    clipHeight: 17,
+    photoWrapClass: 'mb-1',
+    placeholderIconClass: 'w-4 h-4',
+    weatherClass: 'top-0.5 right-0.5 text-[8px] px-1 py-0',
+    titleClass: 'text-[9px] leading-tight',
+    metaClass: 'text-[8px] mt-0.5 leading-tight',
+    deleteBtnClass: 'top-1.5 left-1.5 p-0.5 opacity-85 hover:opacity-100',
+    deleteIconClass: 'w-2.5 h-2.5',
+    confirmWrapClass: 'top-1 left-1 px-1 py-0.5',
+  },
+};
+
+function readInitialZoomTier(): GalleryZoomTier {
+  try {
+    const saved = localStorage.getItem(ZOOM_STORAGE_KEY);
+    if (saved === 'large' || saved === 'medium' || saved === 'small') return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return 'large';
+}
+
+function getTouchDistance(touches: React.TouchList): number {
+  const dx = touches[0].clientX - touches[1].clientX;
+  const dy = touches[0].clientY - touches[1].clientY;
+  return Math.hypot(dx, dy);
+}
 
 export interface PolaroidGalleryViewProps {
   footprints: Footprint[];
@@ -21,6 +122,55 @@ export function PolaroidGalleryView({
   const [gallerySort, setGallerySort] = useState<'visited-desc' | 'visited-asc' | 'rating-desc'>(
     'visited-desc'
   );
+  const [zoomTier, setZoomTier] = useState<GalleryZoomTier>(readInitialZoomTier);
+  const [hasZoomInteracted, setHasZoomInteracted] = useState(false);
+  const pinchStartDistRef = useRef<number | null>(null);
+
+  const zoomIndex = ZOOM_TIERS.indexOf(zoomTier);
+  const canZoomOut = zoomIndex < ZOOM_TIERS.length - 1;
+  const canZoomIn = zoomIndex > 0;
+  const tierStyle = ZOOM_TIER_CONFIG[zoomTier];
+
+  function applyZoomIndex(nextIdx: number) {
+    const clamped = Math.max(0, Math.min(ZOOM_TIERS.length - 1, nextIdx));
+    const nextTier = ZOOM_TIERS[clamped];
+    setHasZoomInteracted(true);
+    setZoomTier(nextTier);
+    try {
+      localStorage.setItem(ZOOM_STORAGE_KEY, nextTier);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function handlePinchStart(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.touches.length === 2) {
+      pinchStartDistRef.current = getTouchDistance(e.touches);
+    }
+  }
+
+  function handlePinchMove(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.touches.length !== 2 || pinchStartDistRef.current === null) return;
+    const currentDist = getTouchDistance(e.touches);
+    const ratio = currentDist / Math.max(1, pinchStartDistRef.current);
+    if (ratio < 0.78) {
+      if (zoomIndex < ZOOM_TIERS.length - 1) {
+        applyZoomIndex(zoomIndex + 1);
+      }
+      pinchStartDistRef.current = currentDist;
+    } else if (ratio > 1.28) {
+      if (zoomIndex > 0) {
+        applyZoomIndex(zoomIndex - 1);
+      }
+      pinchStartDistRef.current = currentDist;
+    }
+  }
+
+  function handlePinchEnd(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.touches.length < 2) {
+      pinchStartDistRef.current = null;
+    }
+  }
 
   const displayedFootprints = useMemo(() => {
     const q = gallerySearch.trim().toLowerCase();
@@ -53,6 +203,8 @@ export function PolaroidGalleryView({
     });
   }, [footprints, gallerySearch, gallerySort]);
 
+  const shouldAnimateEntrance = animateEntrance && !hasZoomInteracted;
+
   return (
     <div className="view-fade-in">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 mb-4 px-1">
@@ -67,15 +219,15 @@ export function PolaroidGalleryView({
         </div>
 
         {footprints.length > 0 && (
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex items-center flex-1 sm:flex-none">
+          <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
+            <div className="relative flex items-center flex-1 sm:flex-none min-w-[140px]">
               <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 pointer-events-none" />
               <input
                 type="text"
                 value={gallerySearch}
                 onChange={(e) => setGallerySearch(e.target.value)}
                 placeholder="搜尋地標、城市、隨筆或旅伴..."
-                className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-60"
+                className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-56"
               />
               {gallerySearch && (
                 <button
@@ -102,6 +254,41 @@ export function PolaroidGalleryView({
                 <option value="rating-desc">最高評分</option>
               </select>
             </div>
+
+            {/* 3-Tier Zoom Controls (iPhone Photos-style density switcher) */}
+            <div
+              role="group"
+              aria-label="拍立得排版縮放"
+              className="inline-flex items-center gap-0.5 bg-surface-2 border border-line rounded-full p-0.5 shrink-0"
+            >
+              <button
+                type="button"
+                aria-label="縮小拍立得排版"
+                title="縮小排版（顯示更多張）"
+                disabled={!canZoomOut}
+                onClick={() => applyZoomIndex(zoomIndex + 1)}
+                className="p-1.5 rounded-full text-ink-soft hover:text-ink hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+              >
+                <ZoomOut className="w-3.5 h-3.5" />
+              </button>
+              <span
+                data-testid="gallery-zoom-label"
+                className="px-1 text-[10px] font-bold text-ink-soft select-none min-w-[18px] text-center"
+                title={`目前排版：${tierStyle.label}（支援雙指捏合縮放）`}
+              >
+                {tierStyle.label}
+              </span>
+              <button
+                type="button"
+                aria-label="放大拍立得排版"
+                title="放大排版"
+                disabled={!canZoomIn}
+                onClick={() => applyZoomIndex(zoomIndex - 1)}
+                className="p-1.5 rounded-full text-ink-soft hover:text-ink hover:bg-surface disabled:opacity-35 disabled:cursor-not-allowed transition cursor-pointer"
+              >
+                <ZoomIn className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -115,19 +302,26 @@ export function PolaroidGalleryView({
           找不到符合「{gallerySearch}」的足跡回憶，試試其他關鍵字吧！
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-x-3 gap-y-5 sm:gap-x-4 sm:gap-y-6 pt-1">
+        <div
+          data-testid="polaroid-gallery-grid"
+          data-zoom-tier={zoomTier}
+          onTouchStart={handlePinchStart}
+          onTouchMove={handlePinchMove}
+          onTouchEnd={handlePinchEnd}
+          className={`grid ${tierStyle.gridClass} pt-1`}
+        >
           {displayedFootprints.map((fp, idx) => {
             const deg = tiltFor(fp.id);
             const isConfirming = confirmDeleteFpId === fp.id;
             const baseDelayMs = Math.min(idx, 20) * 65;
             return (
-              <div key={fp.id} className="relative pt-4">
+              <div key={fp.id} className={`relative ${tierStyle.itemPadClass}`}>
                 {/* Seamless Continuous Draped Hanging Cord (C1-smooth, zero overlap at joints) */}
                 <svg
                   aria-hidden="true"
                   viewBox="0 0 100 10"
                   preserveAspectRatio="none"
-                  className="pointer-events-none absolute top-[2px] -left-1.5 sm:-left-2 w-[calc(100%+0.75rem)] sm:w-[calc(100%+1rem)] h-3 z-0"
+                  className={`pointer-events-none absolute ${tierStyle.cordClass} z-0`}
                 >
                   <path
                     d="M 0 4.2 C 20 4.2, 34 7.4, 50 7.4 C 66 7.4, 80 4.2, 100 4.2"
@@ -144,24 +338,30 @@ export function PolaroidGalleryView({
                   style={
                     {
                       '--card-tilt': `${deg}deg`,
-                      animationDelay: animateEntrance ? `${baseDelayMs}ms` : undefined,
+                      transform: shouldAnimateEntrance ? undefined : `rotate(${deg}deg)`,
+                      animationDelay: shouldAnimateEntrance ? `${baseDelayMs}ms` : undefined,
                     } as React.CSSProperties
                   }
-                  className={`group relative z-10 polaroid p-2 pt-3 pb-3.5 rounded-sm border border-line/70 hover:!rotate-0 hover:-translate-y-0.5 hover:shadow-xl transition-[transform,box-shadow] duration-200 text-left flex flex-col cursor-pointer ${
-                    animateEntrance ? 'polaroid-deal-card' : ''
+                  className={`group relative z-10 polaroid ${tierStyle.cardClass} rounded-sm border border-line/70 hover:!rotate-0 hover:-translate-y-0.5 hover:shadow-xl transition-[transform,box-shadow] duration-200 text-left flex flex-col cursor-pointer ${
+                    shouldAnimateEntrance ? 'polaroid-deal-card' : ''
                   }`}
                 >
                   {/* Wooden Clothespin Clipping Top Edge of Polaroid onto Cord */}
                   <span
                     aria-hidden="true"
                     style={{
-                      animationDelay: animateEntrance ? `${baseDelayMs + 160}ms` : undefined,
+                      animationDelay: shouldAnimateEntrance ? `${baseDelayMs + 160}ms` : undefined,
                     }}
-                    className={`polaroid-clip pointer-events-none absolute -top-[16px] z-20 ${
-                      animateEntrance ? 'polaroid-clip-anim' : ''
+                    className={`polaroid-clip pointer-events-none absolute ${tierStyle.clipOffsetClass} z-20 ${
+                      shouldAnimateEntrance ? 'polaroid-clip-anim' : ''
                     }`}
                   >
-                    <svg width="20" height="28" viewBox="0 0 20 28" fill="none">
+                    <svg
+                      width={tierStyle.clipWidth}
+                      height={tierStyle.clipHeight}
+                      viewBox="0 0 20 28"
+                      fill="none"
+                    >
                       {/* Upper wooden handle */}
                       <rect x="6" y="1" width="8" height="10" rx="2" fill="#d6a774" stroke="#9c6f42" strokeWidth="0.9" />
                       {/* Subtle wood grain highlight */}
@@ -181,7 +381,7 @@ export function PolaroidGalleryView({
                     (isConfirming ? (
                       <div
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 bg-paper/95 border border-danger/40 rounded-full px-1.5 py-0.5 shadow-sm"
+                        className={`absolute ${tierStyle.confirmWrapClass} z-10 inline-flex items-center gap-1 bg-paper/95 border border-danger/40 rounded-full shadow-sm`}
                       >
                         <button
                           type="button"
@@ -210,12 +410,12 @@ export function PolaroidGalleryView({
                           e.stopPropagation();
                           setConfirmDeleteFpId(fp.id);
                         }}
-                        className="absolute top-3.5 left-3.5 z-10 p-1.5 rounded-full bg-paper/90 text-paper-ink/70 hover:text-danger hover:bg-paper shadow-xs transition cursor-pointer"
+                        className={`absolute ${tierStyle.deleteBtnClass} z-10 rounded-full bg-paper/90 text-paper-ink/70 hover:text-danger hover:bg-paper shadow-xs transition cursor-pointer`}
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Trash2 className={tierStyle.deleteIconClass} />
                       </button>
                     ))}
-                  <div className="aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden mb-2 relative">
+                  <div className={`aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden ${tierStyle.photoWrapClass} relative`}>
                     {fp.photos[0] ? (
                       <img
                         src={fp.photos[0].url}
@@ -224,19 +424,21 @@ export function PolaroidGalleryView({
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-accent">
-                        <Tent className="w-6 h-6 text-accent/60" />
+                        <Tent className={`${tierStyle.placeholderIconClass} text-accent/60`} />
                       </div>
                     )}
                     {fp.weather && (
-                      <span className="absolute top-1.5 right-1.5 bg-paper/90 text-paper-ink text-[10px] font-medium px-1.5 py-0.5 rounded-full shadow-xs">
+                      <span
+                        className={`absolute ${tierStyle.weatherClass} bg-paper/90 text-paper-ink font-medium rounded-full shadow-xs`}
+                      >
                         {fp.weather.icon} {fp.weather.tempC}°C
                       </span>
                     )}
                   </div>
-                  <div className="font-display font-bold text-xs text-paper-ink truncate">
+                  <div className={`font-display font-bold ${tierStyle.titleClass} text-paper-ink truncate`}>
                     {fp.title}
                   </div>
-                  <div className="text-[10px] text-paper-ink/65 truncate mt-0.5">
+                  <div className={`${tierStyle.metaClass} text-paper-ink/65 truncate`}>
                     {fp.visitedAt.slice(0, 10)} · {fp.cityName || fp.countryCode || '已踩點'}
                   </div>
                 </div>
