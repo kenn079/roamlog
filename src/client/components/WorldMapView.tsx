@@ -1,13 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { Tent, LocateFixed, Globe } from 'lucide-react';
+import { Tent, LocateFixed, Globe, Play } from 'lucide-react';
 import { PolaroidGalleryView } from './PolaroidGalleryView';
+import { JourneyReplayOverlay } from './JourneyReplayOverlay';
 import type { Theme } from '../lib/theme';
 import type { Coordinates, Footprint, IlluminationMode, Wish, Trail } from '../../shared/types';
 import { generateFogMaskGeoJSON, getFogLayerStyle, generateFlightArcsGeoJSON, generateTrailsGeoJSON } from './FogLayer';
 import { extractFlightArcsFromFootprints } from '../lib/flightArcs';
 import { clusterFootprints, getClusterSignature } from '../lib/markerClusters';
+import {
+  buildReplayRouteGeoJSON,
+  computeReplayStepTiming,
+  interpolateReplayCameraZoom,
+  sortFootprintsChronologically,
+  type ReplaySpeed,
+} from '../lib/journeyReplay';
 import {
   fetchCityBoundary,
   getCachedCityBoundaries,
@@ -28,6 +36,7 @@ export interface WorldMapViewProps {
   onSelectWish?: (wish: Wish) => void;
   onDeleteFootprint?: (id: string) => void;
   onMapClick?: (coords: Coordinates) => void;
+  onReplayActiveChange?: (active: boolean) => void;
   trails?: Trail[];
   fogEnabled?: boolean;
   showGallery?: boolean;
@@ -323,6 +332,7 @@ export function WorldMapView({
   onSelectWish,
   onDeleteFootprint,
   onMapClick,
+  onReplayActiveChange,
   trails = [],
   fogEnabled = true,
   showGallery = true,
@@ -332,14 +342,14 @@ export function WorldMapView({
   const footprintMarkersRef = useRef<maplibregl.Marker[]>([]);
   const wishMarkersRef = useRef<maplibregl.Marker[]>([]);
   const lastClusterSigRef = useRef<string>('');
-  const footprintsRef = useRef(footprints);
-  footprintsRef.current = footprints;
   const onSelectFootprintRef = useRef(onSelectFootprint);
   onSelectFootprintRef.current = onSelectFootprint;
   const onSelectFootprintClusterRef = useRef(onSelectFootprintCluster);
   onSelectFootprintClusterRef.current = onSelectFootprintCluster;
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
+  const onReplayActiveChangeRef = useRef(onReplayActiveChange);
+  onReplayActiveChangeRef.current = onReplayActiveChange;
 
   const [mapReady, setMapReady] = useState(false);
   const [webglError, setWebglError] = useState(false);
@@ -348,6 +358,84 @@ export function WorldMapView({
   );
   const cityBoundariesRef = useRef(cityBoundaries);
   cityBoundariesRef.current = cityBoundaries;
+
+  // Journey Replay State
+  const replayStops = useMemo(() => sortFootprintsChronologically(footprints), [footprints]);
+  const [replayActive, setReplayActive] = useState(false);
+  const [replayIndex, setReplayIndex] = useState(0);
+  const [replayArrivedIndex, setReplayArrivedIndex] = useState(0);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replayFinished, setReplayFinished] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(1);
+  const [replayStepSeq, setReplayStepSeq] = useState(0);
+
+  const activeFootprints = useMemo(
+    () => (replayActive ? replayStops.slice(0, replayArrivedIndex + 1) : footprints),
+    [replayActive, replayStops, replayArrivedIndex, footprints]
+  );
+  const activeFogFootprints = useMemo(
+    () => (replayActive ? activeFootprints : fogFootprints ?? footprints),
+    [replayActive, activeFootprints, fogFootprints, footprints]
+  );
+  const activeVisitedCountryCodes = useMemo(
+    () =>
+      replayActive
+        ? Array.from(
+            new Set(
+              activeFootprints
+                .map((fp) => fp.countryCode?.trim().toUpperCase())
+                .filter((code): code is string => Boolean(code))
+            )
+          )
+        : visitedCountryCodes,
+    [replayActive, activeFootprints, visitedCountryCodes]
+  );
+
+  const footprintsRef = useRef(activeFootprints);
+  footprintsRef.current = activeFootprints;
+
+  const footprintsIdentityKey = useMemo(
+    () => footprints.map((f) => f.id).join(','),
+    [footprints]
+  );
+  const prevFootprintsIdentityRef = useRef(footprintsIdentityKey);
+
+  const handleExitReplay = useCallback(() => {
+    setReplayActive(false);
+    setReplayPlaying(false);
+    setReplayFinished(false);
+    setReplayIndex(0);
+    setReplayArrivedIndex(0);
+    onReplayActiveChangeRef.current?.(false);
+  }, []);
+
+  const handleStartReplay = useCallback(() => {
+    if (replayStops.length < 2) return;
+    setReplayActive(true);
+    setReplayIndex(0);
+    setReplayArrivedIndex(0);
+    setReplayPlaying(true);
+    setReplayFinished(false);
+    setReplayStepSeq((s) => s + 1);
+    onReplayActiveChangeRef.current?.(true);
+  }, [replayStops.length]);
+
+  // Exit replay cleanly if external filter changes the underlying footprint list
+  useEffect(() => {
+    if (prevFootprintsIdentityRef.current !== footprintsIdentityKey) {
+      prevFootprintsIdentityRef.current = footprintsIdentityKey;
+      if (replayActive) {
+        handleExitReplay();
+      }
+    }
+  }, [footprintsIdentityKey, replayActive, handleExitReplay]);
+
+  // Ensure parent dock visibility is restored on unmount
+  useEffect(() => {
+    return () => {
+      onReplayActiveChangeRef.current?.(false);
+    };
+  }, []);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -690,6 +778,52 @@ export function WorldMapView({
               'line-opacity': 0.9,
             },
           });
+
+          // ── 7. Journey Replay Progressive Route & Head Layers ──
+          map.addSource('replay-route', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+          map.addLayer({
+            id: 'replay-route-glow',
+            type: 'line',
+            source: 'replay-route',
+            layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+              'line-color': '#f97316',
+              'line-width': 7,
+              'line-blur': 5,
+              'line-opacity': 0.45,
+            },
+          });
+          map.addLayer({
+            id: 'replay-route-line',
+            type: 'line',
+            source: 'replay-route',
+            layout: { visibility: 'none', 'line-join': 'round', 'line-cap': 'round' },
+            paint: {
+              'line-color': theme === 'dark' ? '#fde68a' : '#f97316',
+              'line-width': 2.6,
+              'line-opacity': 0.95,
+            },
+          });
+
+          map.addSource('replay-head', {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+          });
+          map.addLayer({
+            id: 'replay-head-dot',
+            type: 'circle',
+            source: 'replay-head',
+            layout: { visibility: 'none' },
+            paint: {
+              'circle-radius': 6,
+              'circle-color': '#ffffff',
+              'circle-stroke-color': '#f97316',
+              'circle-stroke-width': 3,
+            },
+          });
         } catch {
           // Continue even if external GeoJSON fails
         }
@@ -832,6 +966,13 @@ export function WorldMapView({
         map.setPaintProperty('fog-mask-fill', 'fill-color', fogStyle.fillColor);
         map.setPaintProperty('fog-mask-fill', 'fill-opacity', fogStyle.fillOpacity);
       }
+      if (map.getLayer('replay-route-line')) {
+        map.setPaintProperty(
+          'replay-route-line',
+          'line-color',
+          theme === 'dark' ? '#fde68a' : '#f97316'
+        );
+      }
     } catch {
       // Ignore layout property error before style load
     }
@@ -935,21 +1076,21 @@ export function WorldMapView({
     };
   }, [footprints, fogFootprints, webglError]);
 
-  // Update visited cities GeoJSON source when footprints or loaded city boundaries change
+  // Update visited cities GeoJSON source when active footprints or loaded city boundaries change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
     try {
       const src = map.getSource('visited-cities') as maplibregl.GeoJSONSource | undefined;
       if (!src) return;
-      const cityGroups = groupFootprintsByCity(footprints);
+      const cityGroups = groupFootprintsByCity(activeFootprints);
       src.setData(
         buildCitiesGeoJson(cityGroups, cityBoundaries, { fallbackToCircle: false }) as any
       );
     } catch {
       // Ignore data update error
     }
-  }, [footprints, cityBoundaries, mapReady]);
+  }, [activeFootprints, cityBoundaries, mapReady]);
 
   // Update illuminated country codes filter
   useEffect(() => {
@@ -957,8 +1098,8 @@ export function WorldMapView({
     if (!map || !mapReady) return;
     const activeCountryCodes = Array.from(
       new Set([
-        ...visitedCountryCodes.map((c) => c.toUpperCase()),
-        ...footprints.map((fp) => fp.countryCode?.trim().toUpperCase()).filter(Boolean),
+        ...activeVisitedCountryCodes.map((c) => c.toUpperCase()),
+        ...activeFootprints.map((fp) => fp.countryCode?.trim().toUpperCase()).filter(Boolean),
       ])
     );
     const filterExpr: any = [
@@ -976,7 +1117,7 @@ export function WorldMapView({
     } catch {
       // Ignore filter errors if layer not yet ready
     }
-  }, [visitedCountryCodes, footprints, mapReady]);
+  }, [activeVisitedCountryCodes, activeFootprints, mapReady]);
 
   // Update trip route line and auto-focus bounds when routeCoordinates are active
   useEffect(() => {
@@ -1047,18 +1188,188 @@ export function WorldMapView({
 
       const arcsSrc = map.getSource('flight-arcs') as maplibregl.GeoJSONSource | undefined;
       if (arcsSrc?.setData) {
-        const arcs = extractFlightArcsFromFootprints(footprints);
+        const arcs = extractFlightArcsFromFootprints(activeFootprints);
         arcsSrc.setData(generateFlightArcsGeoJSON(arcs) as any);
       }
 
       const fogSrc = map.getSource('fog-mask') as maplibregl.GeoJSONSource | undefined;
       if (fogSrc?.setData) {
-        fogSrc.setData(generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any);
+        fogSrc.setData(generateFogMaskGeoJSON(activeFogFootprints, trails) as any);
       }
     } catch {
       // Ignore update errors before style ready
     }
-  }, [footprints, fogFootprints, trails, mapReady]);
+  }, [activeFootprints, activeFogFootprints, trails, mapReady]);
+
+  // Toggle static flight arcs vs progressive replay route layers
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    try {
+      if (map.getLayer('flight-arcs-line')) {
+        map.setLayoutProperty('flight-arcs-line', 'visibility', replayActive ? 'none' : 'visible');
+      }
+      const replayVis = replayActive ? 'visible' : 'none';
+      if (map.getLayer('replay-route-glow')) {
+        map.setLayoutProperty('replay-route-glow', 'visibility', replayVis);
+      }
+      if (map.getLayer('replay-route-line')) {
+        map.setLayoutProperty('replay-route-line', 'visibility', replayVis);
+      }
+      if (map.getLayer('replay-head-dot')) {
+        map.setLayoutProperty('replay-head-dot', 'visibility', replayVis);
+      }
+      if (!replayActive) {
+        const routeSrc = map.getSource('replay-route') as maplibregl.GeoJSONSource | undefined;
+        routeSrc?.setData?.({ type: 'FeatureCollection', features: [] } as any);
+        const headSrc = map.getSource('replay-head') as maplibregl.GeoJSONSource | undefined;
+        headSrc?.setData?.({ type: 'FeatureCollection', features: [] } as any);
+      }
+    } catch {
+      // Ignore layer visibility errors before ready
+    }
+  }, [replayActive, mapReady]);
+
+  // Journey Replay camera-locked-to-dot flight + 60fps progressive arc animation + dwell timer
+  useEffect(() => {
+    if (!replayActive || replayStops.length === 0) return;
+
+    const targetStop = replayStops[replayIndex];
+    if (!targetStop) return;
+    const prevStop = replayIndex > 0 ? replayStops[replayIndex - 1] : null;
+    const timing = computeReplayStepTiming(
+      prevStop ? prevStop.coordinates : null,
+      targetStop.coordinates,
+      replaySpeed
+    );
+
+    const map = mapRef.current;
+    const updateReplaySources = (progress: number): [number, number] => {
+      const { route, head } = buildReplayRouteGeoJSON(replayStops, replayIndex, progress);
+      if (map && mapReady) {
+        try {
+          const routeSrc = map.getSource('replay-route') as maplibregl.GeoJSONSource | undefined;
+          routeSrc?.setData?.(route as any);
+          const headSrc = map.getSource('replay-head') as maplibregl.GeoJSONSource | undefined;
+          headSrc?.setData?.(head as any);
+        } catch {
+          // Ignore transient style errors
+        }
+      }
+      const pt = (head.features[0]?.geometry as GeoJSON.Point | undefined)?.coordinates;
+      return pt ? [pt[0], pt[1]] : [targetStop.coordinates.lng, targetStop.coordinates.lat];
+    };
+
+    if (!replayPlaying) {
+      setReplayArrivedIndex(replayIndex);
+      updateReplaySources(1);
+      if (map && typeof map.flyTo === 'function') {
+        map.flyTo({
+          center: [targetStop.coordinates.lng, targetStop.coordinates.lat],
+          zoom: timing.targetZoom,
+          duration: 750,
+        });
+      }
+      return;
+    }
+
+    // Stop 0: smoothly fly from current world view to the starting city
+    if (replayIndex === 0) {
+      setReplayArrivedIndex(0);
+      updateReplaySources(1);
+      if (map && typeof map.flyTo === 'function') {
+        map.flyTo({
+          center: [targetStop.coordinates.lng, targetStop.coordinates.lat],
+          zoom: timing.targetZoom,
+          curve: timing.curve,
+          duration: timing.flightDurationMs,
+        });
+      }
+      let cancelled = false;
+      const timer = window.setTimeout(() => {
+        if (cancelled) return;
+        if (replayStops.length > 1) {
+          setReplayIndex(1);
+        } else {
+          setReplayPlaying(false);
+          setReplayFinished(true);
+        }
+      }, timing.flightDurationMs + timing.dwellDurationMs);
+      return () => {
+        cancelled = true;
+        window.clearTimeout(timer);
+      };
+    }
+
+    // Stops 1..N-1: lock camera directly onto the glowing dot on every frame as it travels along the arc
+    let cancelled = false;
+    let rafId: number | null = null;
+    let dwellTimer: number | null = null;
+    const startMs = performance.now();
+    const startZoom =
+      map && typeof map.getZoom === 'function' ? map.getZoom() : timing.targetZoom;
+
+    // Stop any previous inertia animation before frame-locked tracking begins
+    if (map && typeof map.stop === 'function') {
+      map.stop();
+    }
+
+    const stepFrame = (now: number) => {
+      if (cancelled) return;
+      const raw = timing.flightDurationMs > 0 ? (now - startMs) / timing.flightDurationMs : 1;
+      const clamped = Math.max(0, Math.min(1, raw));
+      // Smooth sine ease-in-out so departure, cruise, and touchdown feel calm and steady
+      const eased = 0.5 - 0.5 * Math.cos(Math.PI * clamped);
+
+      const headCoords = updateReplaySources(eased);
+
+      if (map && typeof map.jumpTo === 'function') {
+        const frameZoom = interpolateReplayCameraZoom(
+          startZoom,
+          timing.targetZoom,
+          timing.cruiseZoom,
+          eased
+        );
+        map.jumpTo({
+          center: headCoords,
+          zoom: frameZoom,
+        });
+      }
+
+      if (clamped < 1) {
+        rafId = window.requestAnimationFrame(stepFrame);
+      } else {
+        // Touchdown! Illuminate the destination city and pin right as the dot arrives
+        setReplayArrivedIndex(replayIndex);
+        dwellTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          if (replayIndex < replayStops.length - 1) {
+            setReplayIndex((idx) => idx + 1);
+          } else {
+            setReplayPlaying(false);
+            setReplayFinished(true);
+          }
+        }, timing.dwellDurationMs);
+      }
+    };
+
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      rafId = window.requestAnimationFrame(stepFrame);
+    } else {
+      updateReplaySources(1);
+      setReplayArrivedIndex(replayIndex);
+    }
+
+    return () => {
+      cancelled = true;
+      if (rafId !== null && typeof window !== 'undefined') {
+        window.cancelAnimationFrame(rafId);
+      }
+      if (dwellTimer !== null && typeof window !== 'undefined') {
+        window.clearTimeout(dwellTimer);
+      }
+    };
+  }, [replayActive, replayIndex, replayPlaying, replaySpeed, replayStepSeq, replayStops, mapReady]);
 
   // Update Polaroid markers dynamically based on map zoom (auto-cluster overlapping/nearby pins)
   useEffect(() => {
@@ -1103,7 +1414,7 @@ export function WorldMapView({
         map.off('zoomend', handleZoomChange);
       }
     };
-  }, [footprints, onSelectFootprint, onSelectFootprintCluster]);
+  }, [activeFootprints, onSelectFootprint, onSelectFootprintCluster]);
 
   // Update Wish markers
   useEffect(() => {
@@ -1135,7 +1446,7 @@ export function WorldMapView({
     };
   }
 
-  const uniqueCityGroups = groupFootprintsByCity(footprints);
+  const uniqueCityGroups = groupFootprintsByCity(activeFootprints);
 
   return (
     <div className={`relative w-full flex-1 flex flex-col ${showGallery ? '' : 'min-h-0 h-full'}`}>
@@ -1144,39 +1455,53 @@ export function WorldMapView({
           showGallery ? 'h-[58vh] min-h-[380px] sm:h-[540px] lg:h-[580px]' : 'flex-1 min-h-0 h-full'
         }`}
       >
-        {!webglError && (
-          <div className="absolute top-3 right-3 z-10 flex flex-col gap-1.5">
-            <button
-              type="button"
-              aria-label="重置全球視野"
-              title="重置全球視野"
-              onClick={() => {
-                mapRef.current?.flyTo?.({ center: [121.5, 25.0], zoom: 2.3, duration: 800 });
-              }}
-              className="p-2 rounded-xl bg-surface/90 hover:bg-surface border border-line text-ink-soft hover:text-accent shadow-xs backdrop-blur-xs transition cursor-pointer"
-            >
-              <Globe className="w-4 h-4" />
-            </button>
-            <button
-              type="button"
-              aria-label="定位目前位置"
-              title="飛往目前 GPS 定位"
-              onClick={() => {
-                if (!navigator.geolocation) return;
-                navigator.geolocation.getCurrentPosition((pos) => {
-                  mapRef.current?.flyTo?.({
-                    center: [pos.coords.longitude, pos.coords.latitude],
-                    zoom: 12.5,
-                    duration: 900,
+        <div className="absolute top-3 right-3 z-20 flex flex-col gap-1.5">
+          {!webglError && (
+            <>
+              <button
+                type="button"
+                aria-label="重置全球視野"
+                title="重置全球視野"
+                onClick={() => {
+                  mapRef.current?.flyTo?.({ center: [121.5, 25.0], zoom: 2.3, duration: 800 });
+                }}
+                className="p-2 rounded-xl bg-surface/90 hover:bg-surface border border-line text-ink-soft hover:text-accent shadow-xs backdrop-blur-xs transition cursor-pointer"
+              >
+                <Globe className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                aria-label="定位目前位置"
+                title="飛往目前 GPS 定位"
+                onClick={() => {
+                  if (!navigator.geolocation) return;
+                  navigator.geolocation.getCurrentPosition((pos) => {
+                    mapRef.current?.flyTo?.({
+                      center: [pos.coords.longitude, pos.coords.latitude],
+                      zoom: 12.5,
+                      duration: 900,
+                    });
                   });
-                });
-              }}
-              className="p-2 rounded-xl bg-surface/90 hover:bg-surface border border-line text-ink-soft hover:text-moss shadow-xs backdrop-blur-xs transition cursor-pointer"
+                }}
+                className="p-2 rounded-xl bg-surface/90 hover:bg-surface border border-line text-ink-soft hover:text-moss shadow-xs backdrop-blur-xs transition cursor-pointer"
+              >
+                <LocateFixed className="w-4 h-4" />
+              </button>
+            </>
+          )}
+
+          {!replayActive && replayStops.length >= 2 && (
+            <button
+              type="button"
+              aria-label="開始旅程飛行回放"
+              title="旅程飛行回放（依時間順序飛越足跡）"
+              onClick={handleStartReplay}
+              className="p-2 rounded-xl bg-surface/92 hover:bg-accent hover:text-on-accent border border-line text-accent shadow-xs backdrop-blur-xs transition cursor-pointer"
             >
-              <LocateFixed className="w-4 h-4" />
+              <Play className="w-4 h-4 fill-current" />
             </button>
-          </div>
-        )}
+          )}
+        </div>
         {!webglError ? (
           <div
             ref={containerRef}
@@ -1285,7 +1610,7 @@ export function WorldMapView({
           </svg>
 
           {/* Interactive Polaroid Pins on 2D Fallback Map (clustered so overlapping spots stay clickable) */}
-          {clusterFootprints(footprints, 1.5).map((cluster) => {
+          {clusterFootprints(activeFootprints, 1.5).map((cluster) => {
             const fp = cluster.primary;
             const stackCount = cluster.footprints.length;
             const pos = projectToPercent(cluster.coordinates);
@@ -1384,6 +1709,61 @@ export function WorldMapView({
           </div>
         </div>
       )}
+
+        {/* Journey Replay Floating Mini-Polaroid + Transport Controls */}
+        {replayActive && replayStops.length > 0 && (
+          <JourneyReplayOverlay
+            stops={replayStops}
+            currentIndex={replayIndex}
+            isPlaying={replayPlaying}
+            isFinished={replayFinished}
+            speed={replaySpeed}
+            onTogglePlay={() => {
+              if (replayFinished) {
+                setReplayIndex(0);
+                setReplayArrivedIndex(0);
+                setReplayFinished(false);
+                setReplayPlaying(true);
+                setReplayStepSeq((s) => s + 1);
+              } else {
+                setReplayPlaying((p) => !p);
+              }
+            }}
+            onPrev={() => {
+              setReplayFinished(false);
+              setReplayIndex((idx) => {
+                const next = Math.max(0, idx - 1);
+                setReplayArrivedIndex(next);
+                return next;
+              });
+              setReplayStepSeq((s) => s + 1);
+            }}
+            onNext={() => {
+              setReplayFinished(false);
+              setReplayIndex((idx) => {
+                const next = Math.min(replayStops.length - 1, idx + 1);
+                setReplayArrivedIndex(next);
+                return next;
+              });
+              setReplayStepSeq((s) => s + 1);
+            }}
+            onSeek={(nextIdx) => {
+              setReplayFinished(false);
+              const clamped = Math.max(0, Math.min(replayStops.length - 1, nextIdx));
+              setReplayIndex(clamped);
+              setReplayArrivedIndex(clamped);
+              setReplayStepSeq((s) => s + 1);
+            }}
+            onCycleSpeed={() => {
+              setReplaySpeed((prev) => (prev === 0.5 ? 1 : prev === 1 ? 1.5 : prev === 1.5 ? 2 : 0.5));
+            }}
+            onInspectStop={(fp) => {
+              setReplayPlaying(false);
+              onSelectFootprint(fp);
+            }}
+            onExit={handleExitReplay}
+          />
+        )}
     </div>
 
       {showGallery && (

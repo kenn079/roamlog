@@ -17,6 +17,11 @@ import {
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
 import { findMatchingTripDay } from '../lib/tripDateMatch';
+import {
+  classifyPhotoAspectRatio,
+  DEFAULT_PHOTO_FRAME_METRICS,
+  type PhotoFrameMetrics,
+} from '../lib/photoOrientation';
 import type {
   Companion,
   Coordinates,
@@ -72,6 +77,7 @@ export function PolaroidModal({
   const [swipeOffsetX, setSwipeOffsetX] = useState(0);
 
   const [photoIndex, setPhotoIndex] = useState(0);
+  const [photoMetricsMap, setPhotoMetricsMap] = useState<Record<string, PhotoFrameMetrics>>({});
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -217,6 +223,10 @@ export function PolaroidModal({
 
   const activePhotos = editing ? editPhotos : activeFootprint.photos;
   const currentPhoto = activePhotos[photoIndex] ?? activePhotos[0] ?? null;
+  const currentPhotoKey = currentPhoto ? currentPhoto.id || currentPhoto.url : null;
+  const currentPhotoMetrics: PhotoFrameMetrics =
+    (currentPhotoKey && photoMetricsMap[currentPhotoKey]) || DEFAULT_PHOTO_FRAME_METRICS;
+  const isPortraitPhoto = !editing && Boolean(currentPhoto) && currentPhotoMetrics.orientation === 'portrait';
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
@@ -353,7 +363,10 @@ export function PolaroidModal({
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-md my-6 flex flex-col items-center"
+        data-testid="polaroid-modal-wrapper"
+        className={`relative w-full my-6 flex flex-col items-center transition-[max-width] duration-200 ease-out ${
+          isPortraitPhoto ? 'max-w-sm' : 'max-w-md'
+        }`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Stack Navigation Bar (when multiple nearby/same-spot polaroids are stacked) */}
@@ -522,14 +535,58 @@ export function PolaroidModal({
           </div>
         </div>
 
-        {/* Polaroid Photo Area */}
-        <div className="relative aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden shadow-inner mb-4 flex items-center justify-center">
+        {/* Polaroid Photo Area (adapts to portrait / square / landscape without harsh cropping) */}
+        <div
+          data-testid="polaroid-photo-frame"
+          data-orientation={currentPhoto ? currentPhotoMetrics.orientation : 'landscape'}
+          style={{
+            aspectRatio: String(
+              editing || !currentPhoto ? 4 / 3 : currentPhotoMetrics.clampedRatio
+            ),
+          }}
+          className={`relative w-full bg-surface-2 rounded-xs overflow-hidden shadow-inner mb-4 flex items-center justify-center transition-[aspect-ratio] duration-200 ease-out ${
+            editing ? 'max-h-52' : 'max-h-[58dvh]'
+          }`}
+        >
           {currentPhoto ? (
-            <img
-              src={currentPhoto.url}
-              alt={activeFootprint.title}
-              className="w-full h-full object-cover"
-            />
+            <>
+              {currentPhotoMetrics.needsContainBackdrop && !editing && (
+                <img
+                  data-testid="polaroid-photo-backdrop"
+                  aria-hidden="true"
+                  src={currentPhoto.url}
+                  alt=""
+                  className="pointer-events-none absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-45"
+                />
+              )}
+              <img
+                src={currentPhoto.url}
+                alt={activeFootprint.title}
+                onLoad={(e) => {
+                  const key = currentPhoto.id || currentPhoto.url;
+                  const nextMetrics = classifyPhotoAspectRatio(
+                    e.currentTarget.naturalWidth,
+                    e.currentTarget.naturalHeight
+                  );
+                  setPhotoMetricsMap((prev) => {
+                    const existing = prev[key];
+                    if (
+                      existing &&
+                      existing.clampedRatio === nextMetrics.clampedRatio &&
+                      existing.needsContainBackdrop === nextMetrics.needsContainBackdrop
+                    ) {
+                      return prev;
+                    }
+                    return { ...prev, [key]: nextMetrics };
+                  });
+                }}
+                className={
+                  currentPhotoMetrics.needsContainBackdrop && !editing
+                    ? 'relative z-10 w-full h-full object-contain'
+                    : 'relative z-10 w-full h-full object-cover'
+                }
+              />
+            </>
           ) : (
             <div className="flex flex-col items-center justify-center text-ink-soft p-6 text-center">
               <Tent className="w-10 h-10 text-accent mb-2 opacity-85" />
@@ -540,7 +597,7 @@ export function PolaroidModal({
 
           {/* Weather Stamp Overlay */}
           {activeFootprint.weather && (
-            <div className="absolute top-3 right-3 bg-paper/90 backdrop-blur-md text-paper-ink px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 shadow-sm">
+            <div className="absolute top-3 right-3 z-20 bg-paper/90 backdrop-blur-md text-paper-ink px-2.5 py-1 rounded-full text-xs font-medium flex items-center gap-1.5 shadow-sm">
               <span>{activeFootprint.weather.icon}</span>
               <span>{activeFootprint.weather.tempC}°C</span>
               <span className="opacity-75">{activeFootprint.weather.conditionText}</span>
@@ -557,7 +614,7 @@ export function PolaroidModal({
                   e.stopPropagation();
                   setPhotoIndex((i) => (i - 1 + activePhotos.length) % activePhotos.length);
                 }}
-                className="absolute left-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
+                className="absolute left-2 top-1/2 -translate-y-1/2 z-20 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -568,11 +625,11 @@ export function PolaroidModal({
                   e.stopPropagation();
                   setPhotoIndex((i) => (i + 1) % activePhotos.length);
                 }}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 z-20 p-1.5 rounded-full bg-paper/80 hover:bg-paper text-paper-ink shadow-xs transition cursor-pointer"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
-              <div className="absolute bottom-2.5 inset-x-0 flex justify-center gap-1.5">
+              <div className="absolute bottom-2.5 inset-x-0 z-20 flex justify-center gap-1.5">
                 {activePhotos.map((p, idx) => (
                   <button
                     key={p.id}

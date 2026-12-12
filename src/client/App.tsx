@@ -175,6 +175,7 @@ export function App(): React.ReactElement {
   } | null>(null);
   const [retroImportOpen, setRetroImportOpen] = useState(false);
   const [wishModalOpen, setWishModalOpen] = useState(false);
+  const [isMapReplaying, setIsMapReplaying] = useState(false);
 
   // Firebase Real-time Cloud Sync State
   const [firebaseSyncModalOpen, setFirebaseSyncModalOpen] = useState(false);
@@ -1087,6 +1088,7 @@ export function App(): React.ReactElement {
                 onSelectFootprintCluster={handleSelectFootprintCluster}
                 onSelectWish={(w) => setSelectedWish(w)}
                 onDeleteFootprint={handleDeleteFootprint}
+                onReplayActiveChange={setIsMapReplaying}
                 onMapClick={(coords) => {
                   setFulfillingWish(null);
                   setCheckInCoords(coords);
@@ -1143,17 +1145,19 @@ export function App(): React.ReactElement {
         )}
       </main>
 
-      {/* iOS Liquid Glass Floating Bottom Dock (Icon-only 3-Tab Switcher + Quick Add Orb) */}
-      {quickAddOpen && (
-        <div
-          className="fixed inset-0 z-30"
-          onClick={() => setQuickAddOpen(false)}
-        />
-      )}
-      <div
-        className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40 flex items-center justify-between sm:justify-center gap-3 sm:gap-4 pointer-events-none"
-        style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
-      >
+      {/* iOS Liquid Glass Floating Bottom Dock (hidden during Journey Replay so controls stay unobstructed) */}
+      {!(isMapReplaying && activeTab === 'world') && (
+        <>
+          {quickAddOpen && (
+            <div
+              className="fixed inset-0 z-30"
+              onClick={() => setQuickAddOpen(false)}
+            />
+          )}
+          <div
+            className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40 flex items-center justify-between sm:justify-center gap-3 sm:gap-4 pointer-events-none"
+            style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
+          >
         {/* Icon-Only Sliding-Pill Glass Segmented Control */}
         <nav
           aria-label="主要導覽切換"
@@ -1297,6 +1301,8 @@ export function App(): React.ReactElement {
           </button>
         </div>
       </div>
+        </>
+      )}
 
       {/* Modals */}
       {selectedWish && (
