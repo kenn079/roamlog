@@ -253,6 +253,117 @@
     box-shadow: 0 6px 18px -10px rgb(0 0 0 / 0.45);
   }
 
+  /* ── Polaroid Christmas Cardstock Styles (Light & Dark Matte Film Editions) ── */
+  .polaroid[data-polaroid-style="xmas-plaid"] {
+    --paper: #ffffff;
+    --paper-ink: #362522;
+    --p-ink: #8c3f36;
+    --p-pine: #3d6b52;
+    --p-gold: #b5893a;
+    background-color: #ffffff;
+    background-image:
+      repeating-linear-gradient(0deg, rgba(164, 62, 54, 0.055) 0 8px, transparent 8px 28px),
+      repeating-linear-gradient(90deg, rgba(164, 62, 54, 0.055) 0 8px, transparent 8px 28px),
+      repeating-linear-gradient(0deg, rgba(164, 62, 54, 0.11) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(90deg, rgba(164, 62, 54, 0.11) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(0deg, rgba(46, 94, 70, 0.09) 14px 15px, transparent 15px 28px),
+      repeating-linear-gradient(90deg, rgba(46, 94, 70, 0.09) 14px 15px, transparent 15px 28px);
+    border-color: rgba(150, 88, 76, 0.28);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="xmas-plaid"] {
+    --paper: #3d2226;
+    --paper-ink: #f7efe8;
+    --p-ink: #f0d8cc;
+    --p-pine: #9ac7ad;
+    --p-gold: #e5c376;
+    background-color: #3d2226;
+    background-image:
+      repeating-linear-gradient(0deg, rgba(240, 212, 184, 0.045) 0 8px, transparent 8px 28px),
+      repeating-linear-gradient(90deg, rgba(240, 212, 184, 0.045) 0 8px, transparent 8px 28px),
+      repeating-linear-gradient(0deg, rgba(240, 212, 184, 0.1) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(90deg, rgba(240, 212, 184, 0.1) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(0deg, rgba(102, 160, 128, 0.15) 14px 15px, transparent 15px 28px),
+      repeating-linear-gradient(90deg, rgba(102, 160, 128, 0.15) 14px 15px, transparent 15px 28px);
+    border-color: rgba(232, 198, 172, 0.22);
+    color: var(--paper-ink);
+  }
+
+  .polaroid[data-polaroid-style="xmas-snow"] {
+    --paper: #f4f8fc;
+    --paper-ink: #253444;
+    --p-ink: #365a70;
+    --p-accent: #c4653d;
+    --p-gold: #c4923a;
+    --p-ridge: #9db2c4;
+    --p-lights-wire: #94a6b8;
+    --p-bulb-warm: #d49b3e;
+    --p-bulb-rust: #c4624d;
+    --p-bulb-sage: #528f70;
+    background-color: #f4f8fc;
+    border-color: rgba(114, 142, 168, 0.32);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="xmas-snow"] {
+    --paper: #1d3630;
+    --paper-ink: #edf5f1;
+    --p-ink: #cbe3d7;
+    --p-accent: #e28d64;
+    --p-gold: #e8c77a;
+    --p-ridge: #678c7e;
+    --p-lights-wire: #6a8f82;
+    --p-bulb-warm: #e3be6f;
+    --p-bulb-rust: #d47b68;
+    --p-bulb-sage: #8bc4a8;
+    background-color: #1d3630;
+    border-color: rgba(154, 196, 178, 0.24);
+    color: var(--paper-ink);
+  }
+
+  .polaroid[data-polaroid-style="xmas-hat"] {
+    --paper: #b64c40;
+    --paper-ink: #fdf8f2;
+    --p-ink: #fdf6ec;
+    --p-gold: #f2d38a;
+    --p-muted: #e8b8ae;
+    background-color: #b64c40;
+    border-color: rgba(112, 38, 30, 0.35);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="xmas-hat"] {
+    --paper: #8f3830;
+    --paper-ink: #fcf4ec;
+    --p-ink: #fcf3e8;
+    --p-gold: #edd08a;
+    --p-muted: #d69c92;
+    background-color: #8f3830;
+    border-color: rgba(235, 184, 172, 0.24);
+    color: var(--paper-ink);
+  }
+
+  .polaroid[data-polaroid-style="xmas-sleigh"] {
+    --paper: #27354b;
+    --paper-ink: #f4efe4;
+    --p-ink: #f2e8d5;
+    --p-gold: #e6c67c;
+    --p-accent: #d86e5c;
+    --p-ridge: #5b6d8a;
+    background-color: #27354b;
+    border-color: rgba(20, 30, 48, 0.4);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="xmas-sleigh"] {
+    --paper: #f3ede0;
+    --paper-ink: #2d2620;
+    --p-ink: #4a3d31;
+    --p-gold: #b88b3a;
+    --p-accent: #b84e40;
+    --p-ridge: #bfb19a;
+    background-color: #f3ede0;
+    border-color: rgba(150, 134, 108, 0.36);
+    color: var(--paper-ink);
+  }
+
   /* ── iOS-inspired Liquid Glass surfaces & sliding pill ── */
   .liquid-glass {
     background: color-mix(in srgb, var(--surface) 70%, transparent);

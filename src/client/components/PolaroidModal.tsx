@@ -22,6 +22,8 @@ import {
   DEFAULT_PHOTO_FRAME_METRICS,
   type PhotoFrameMetrics,
 } from '../lib/photoOrientation';
+import { usePolaroidStyles } from '../lib/polaroidStyles';
+import { PolaroidChinArt, PolaroidTopDecor } from './PolaroidStyleDecor';
 import type {
   Companion,
   Coordinates,
@@ -70,6 +72,11 @@ export function PolaroidModal({
   }, [footprint.id, stackItems]);
 
   const activeFootprint = stackItems[activeStackIndex] ?? footprint;
+  const { resolveStyleForFootprint } = usePolaroidStyles();
+  const activePolaroidStyle = resolveStyleForFootprint(
+    activeFootprint.id,
+    activeFootprint.extensions?.polaroidStyle
+  );
 
   const touchStartRef = React.useRef<{ x: number; y: number; locked: 'x' | 'y' | null } | null>(
     null
@@ -436,11 +443,13 @@ export function PolaroidModal({
             <>
               <div
                 aria-hidden="true"
+                data-polaroid-style={activePolaroidStyle}
                 className="pointer-events-none absolute inset-0 polaroid rounded-sm border border-line/70 opacity-70 translate-x-2 translate-y-1.5 rotate-[1.8deg]"
               />
               {stackItems.length > 2 && (
                 <div
                   aria-hidden="true"
+                  data-polaroid-style={activePolaroidStyle}
                   className="pointer-events-none absolute inset-0 polaroid rounded-sm border border-line/60 opacity-50 -translate-x-2 translate-y-2 rotate-[-2.2deg]"
                 />
               )}
@@ -449,6 +458,7 @@ export function PolaroidModal({
 
           <div
             data-testid="polaroid-modal-card"
+            data-polaroid-style={activePolaroidStyle}
             onTouchStart={handleCardTouchStart}
             onTouchMove={handleCardTouchMove}
             onTouchEnd={handleCardTouchEnd}
@@ -460,10 +470,15 @@ export function PolaroidModal({
                   }
                 : undefined
             }
-            className={`relative z-10 w-full polaroid rounded-sm p-4 pb-7 border border-line transition-transform duration-200 ${
+            className={`relative z-10 w-full polaroid rounded-sm p-4 ${
+              activePolaroidStyle === 'xmas-snow' && !editing ? 'pt-6' : ''
+            } ${
+              activePolaroidStyle !== 'classic' && !editing ? 'pb-4' : 'pb-7'
+            } border border-line transition-transform duration-200 overflow-hidden ${
               editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
             }`}
           >
+        {!editing && <PolaroidTopDecor styleId={activePolaroidStyle} className="h-5" />}
         {/* Top Controls */}
         <div className="flex items-center justify-between gap-2 mb-3">
           <div className="flex items-center gap-1.5 text-xs font-medium text-paper-ink/70 min-w-0">
@@ -1008,6 +1023,10 @@ export function PolaroidModal({
                 </div>
               )}
             </div>
+
+            {activePolaroidStyle !== 'classic' && (
+              <PolaroidChinArt styleId={activePolaroidStyle} className="h-14 mt-2" />
+            )}
           </div>
         )}
           </div>

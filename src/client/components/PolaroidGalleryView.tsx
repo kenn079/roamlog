@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, Trash2, Tent, Search, ArrowUpDown, X } from 'lucide-react';
+import { MapPin, Trash2, Tent, Search, ArrowUpDown, X, Palette, Sparkles, Check } from 'lucide-react';
 import { EmptyCamp, tiltFor } from './CampDecor';
+import { PolaroidChinArt, PolaroidTopDecor } from './PolaroidStyleDecor';
+import {
+  POLAROID_STYLES,
+  getPolaroidStyleMeta,
+  usePolaroidStyles,
+  type PolaroidPresetId,
+} from '../lib/polaroidStyles';
 import type { Footprint } from '../../shared/types';
 
 export type GalleryZoomTier = 'large' | 'medium' | 'small';
@@ -132,6 +139,11 @@ export function PolaroidGalleryView({
   const [hasZoomInteracted, setHasZoomInteracted] = useState(false);
   const [isMorphing, setIsMorphing] = useState(false);
   const [livePinchScale, setLivePinchScale] = useState<number>(1);
+  const [styleTrayOpen, setStyleTrayOpen] = useState(false);
+  const [customEditing, setCustomEditing] = useState(false);
+  const [activeCardPickerId, setActiveCardPickerId] = useState<string | null>(null);
+
+  const { wallMode, setWallMode, setCardStyle, resolveStyleForFootprint } = usePolaroidStyles();
 
   const gridRef = useRef<HTMLDivElement | null>(null);
   const itemRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -264,6 +276,44 @@ export function PolaroidGalleryView({
     };
   }, []);
 
+  useEffect(() => {
+    if (!customEditing && !styleTrayOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (activeCardPickerId) {
+          setActiveCardPickerId(null);
+        } else if (customEditing) {
+          setCustomEditing(false);
+        } else if (styleTrayOpen) {
+          setStyleTrayOpen(false);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [customEditing, styleTrayOpen, activeCardPickerId]);
+
+  const handleSelectWallPreset = (presetId: PolaroidPresetId) => {
+    setWallMode(presetId);
+    setCustomEditing(false);
+    setActiveCardPickerId(null);
+  };
+
+  const handleEnterCustomMode = () => {
+    setWallMode('custom');
+    setCustomEditing(true);
+    setStyleTrayOpen(false);
+    setActiveCardPickerId(null);
+  };
+
+  const handleExitCustomMode = () => {
+    setCustomEditing(false);
+    setActiveCardPickerId(null);
+  };
+
+  const activeModeLabel =
+    wallMode === 'custom' ? '自訂' : getPolaroidStyleMeta(wallMode).name;
+
   // Window-wide non-passive listeners so Ctrl+Wheel, trackpad pinch, and mobile 2-finger pinch
   // work anywhere on the page (including surrounding background margins), not just on cards.
   useEffect(() => {
@@ -387,7 +437,7 @@ export function PolaroidGalleryView({
         </div>
 
         {footprints.length > 0 && (
-          <div className="flex items-center gap-2 w-full sm:w-auto">
+          <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap sm:flex-nowrap">
             <div className="relative flex items-center flex-1 sm:flex-none">
               <Search className="w-3.5 h-3.5 text-ink-faint absolute left-3 pointer-events-none" />
               <input
@@ -395,7 +445,7 @@ export function PolaroidGalleryView({
                 value={gallerySearch}
                 onChange={(e) => setGallerySearch(e.target.value)}
                 placeholder="搜尋地標、城市、隨筆或旅伴..."
-                className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-60"
+                className="field pl-8 pr-7 py-1.5 text-xs w-full sm:w-56"
               />
               {gallerySearch && (
                 <button
@@ -408,6 +458,25 @@ export function PolaroidGalleryView({
                 </button>
               )}
             </div>
+
+            <button
+              type="button"
+              data-testid="polaroid-style-toggle"
+              aria-expanded={styleTrayOpen}
+              aria-label="變更拍立得樣式"
+              onClick={() => {
+                setStyleTrayOpen((open) => !open);
+                setActiveCardPickerId(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border transition cursor-pointer shrink-0 ${
+                styleTrayOpen || customEditing
+                  ? 'bg-accent text-on-accent border-accent shadow-xs'
+                  : 'bg-surface-2 text-ink border-line hover:border-ink-faint'
+              }`}
+            >
+              <Palette className="w-3.5 h-3.5 shrink-0" />
+              <span>樣式：{activeModeLabel}</span>
+            </button>
 
             <div className="flex items-center gap-1 sm:gap-1.5 bg-surface-2 border border-line rounded-full px-2.5 sm:px-3 py-1.5 text-xs shrink-0">
               <ArrowUpDown className="w-3.5 h-3.5 text-ink-soft shrink-0" />
@@ -425,6 +494,84 @@ export function PolaroidGalleryView({
           </div>
         )}
       </div>
+
+      {/* Expandable Polaroid Style Selector Bar (Custom first, followed by preset styles) */}
+      {footprints.length > 0 && styleTrayOpen && (
+        <div
+          data-testid="polaroid-style-tray"
+          className="mb-4 px-3 py-2.5 rounded-2xl bg-surface border border-line shadow-sm flex flex-col gap-2"
+        >
+          <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+            <button
+              type="button"
+              data-testid="polaroid-style-option-custom"
+              onClick={handleEnterCustomMode}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition cursor-pointer shrink-0 ${
+                wallMode === 'custom'
+                  ? 'bg-accent text-on-accent border-accent'
+                  : 'bg-surface-2 text-ink border-line hover:border-accent'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>自訂（單張切換）</span>
+            </button>
+
+            <span aria-hidden="true" className="w-px h-5 bg-line shrink-0" />
+
+            {POLAROID_STYLES.map((style) => {
+              const isSelected = wallMode === style.id;
+              return (
+                <button
+                  key={style.id}
+                  type="button"
+                  data-testid={`polaroid-style-option-${style.id}`}
+                  onClick={() => handleSelectWallPreset(style.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition cursor-pointer shrink-0 ${
+                    isSelected
+                      ? 'bg-accent text-on-accent border-accent'
+                      : 'bg-surface-2 text-ink border-line hover:border-accent'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className="w-3 h-3 rounded-full border border-black/20 shrink-0 dark:hidden"
+                    style={{ backgroundColor: style.swatchLight }}
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="w-3 h-3 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                    style={{ backgroundColor: style.swatchDark }}
+                  />
+                  <span>{style.name}</span>
+                  {isSelected && <Check className="w-3 h-3" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Active Per-Card Custom Editing Banner */}
+      {footprints.length > 0 && customEditing && (
+        <div
+          data-testid="polaroid-custom-banner"
+          className="mb-4 px-3.5 py-2 rounded-2xl bg-accent/12 border border-accent/35 flex items-center justify-between gap-2 text-xs"
+        >
+          <div className="flex items-center gap-1.5 font-semibold text-ink">
+            <Sparkles className="w-3.5 h-3.5 text-accent shrink-0" />
+            <span>自訂模式中：直接點擊牆上任一張拍立得即可單獨更換樣式</span>
+          </div>
+          <button
+            type="button"
+            data-testid="polaroid-custom-done"
+            onClick={handleExitCustomMode}
+            className="btn-primary px-3 py-1 text-xs shrink-0"
+          >
+            <Check className="w-3.5 h-3.5" />
+            <span>完成</span>
+          </button>
+        </div>
+      )}
 
       {footprints.length === 0 ? (
         <div className="panel p-8">
@@ -455,6 +602,9 @@ export function PolaroidGalleryView({
             const deg = tiltFor(fp.id);
             const isConfirming = confirmDeleteFpId === fp.id;
             const baseDelayMs = Math.min(idx, 20) * 65;
+            const cardStyle = resolveStyleForFootprint(fp.id, fp.extensions?.polaroidStyle);
+            const isPickerOpen = customEditing && activeCardPickerId === fp.id;
+            const hasTopLights = cardStyle === 'xmas-snow';
             return (
               <div
                 key={fp.id}
@@ -487,7 +637,15 @@ export function PolaroidGalleryView({
                 </svg>
 
                 <div
-                  onClick={() => onSelectFootprint(fp)}
+                  data-testid={`polaroid-wall-card-${fp.id}`}
+                  data-polaroid-style={cardStyle}
+                  onClick={() => {
+                    if (customEditing) {
+                      setActiveCardPickerId((prev) => (prev === fp.id ? null : fp.id));
+                      return;
+                    }
+                    onSelectFootprint(fp);
+                  }}
                   style={
                     {
                       '--card-tilt': `${deg}deg`,
@@ -495,10 +653,18 @@ export function PolaroidGalleryView({
                       animationDelay: shouldAnimateEntrance ? `${baseDelayMs}ms` : undefined,
                     } as React.CSSProperties
                   }
-                  className={`group relative z-10 polaroid ${tierStyle.cardClass} rounded-sm border border-line/70 hover:!rotate-0 hover:-translate-y-0.5 hover:shadow-xl transition-[transform,box-shadow] duration-200 text-left flex flex-col cursor-pointer ${
+                  className={`group relative z-10 polaroid ${tierStyle.cardClass} ${
+                    hasTopLights && zoomTier === 'large' ? 'pt-5' : ''
+                  } rounded-sm border border-line/70 hover:!rotate-0 hover:-translate-y-0.5 hover:shadow-xl transition-[transform,box-shadow] duration-200 text-left flex flex-col cursor-pointer ${
                     shouldAnimateEntrance ? 'polaroid-deal-card' : ''
-                  }`}
+                  } ${customEditing ? 'ring-2 ring-dashed ring-accent/70 ring-offset-2 ring-offset-canvas' : ''}`}
                 >
+                  {zoomTier !== 'small' && (
+                    <PolaroidTopDecor
+                      styleId={cardStyle}
+                      className={zoomTier === 'large' ? 'h-5' : 'h-3.5'}
+                    />
+                  )}
                   {/* Wooden Clothespin Clipping Top Edge of Polaroid onto Cord */}
                   <span
                     aria-hidden="true"
@@ -594,6 +760,68 @@ export function PolaroidGalleryView({
                   <div className={`${tierStyle.metaClass} text-paper-ink/65 truncate`}>
                     {fp.visitedAt.slice(0, 10)} · {fp.cityName || fp.countryCode || '已踩點'}
                   </div>
+
+                  {zoomTier !== 'small' && cardStyle !== 'classic' && (
+                    <PolaroidChinArt
+                      styleId={cardStyle}
+                      className={zoomTier === 'large' ? 'h-9 mt-1' : 'h-6 mt-0.5'}
+                    />
+                  )}
+
+                  {/* Per-Card Style Picker Popover (only accessible in Custom Editing mode) */}
+                  {isPickerOpen && (
+                    <div
+                      data-testid={`polaroid-card-picker-${fp.id}`}
+                      onClick={(e) => e.stopPropagation()}
+                      className="absolute inset-1.5 z-30 rounded-md bg-surface/95 backdrop-blur-md border border-line shadow-lg p-2 flex flex-col justify-center gap-1 overflow-y-auto"
+                    >
+                      <div className="flex items-center justify-between text-[10px] font-bold text-ink-soft px-1 pb-0.5 border-b border-line">
+                        <span>選擇此張樣式</span>
+                        <button
+                          type="button"
+                          aria-label="關閉單張樣式選單"
+                          onClick={() => setActiveCardPickerId(null)}
+                          className="text-ink-faint hover:text-ink cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {POLAROID_STYLES.map((style) => {
+                        const active = cardStyle === style.id;
+                        return (
+                          <button
+                            key={style.id}
+                            type="button"
+                            data-testid={`polaroid-card-picker-option-${fp.id}-${style.id}`}
+                            onClick={() => {
+                              setCardStyle(fp.id, style.id);
+                              setActiveCardPickerId(null);
+                            }}
+                            className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                              active
+                                ? 'bg-accent text-on-accent'
+                                : 'text-ink hover:bg-surface-2'
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 truncate">
+                              <span
+                                aria-hidden="true"
+                                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0 dark:hidden"
+                                style={{ backgroundColor: style.swatchLight }}
+                              />
+                              <span
+                                aria-hidden="true"
+                                className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                                style={{ backgroundColor: style.swatchDark }}
+                              />
+                              <span className="truncate">{style.name}</span>
+                            </span>
+                            {active && <Check className="w-3 h-3 shrink-0" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               </div>
             );
