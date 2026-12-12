@@ -9,11 +9,11 @@ export interface CityBoundaryTarget {
   center: Coordinates;
 }
 
-const STORAGE_KEY = 'roamlog_city_boundaries_v3';
+const STORAGE_KEY = 'roamlog_city_boundaries_v4';
 const MAX_CACHE_BYTES = 1_500_000;
 const POLYGON_THRESHOLD = 0.004;
 
-function ringNearCenter(ring: number[][], center: Coordinates, maxDeg: number): boolean {
+function ringDistanceToCenter(ring: number[][], center: Coordinates): number {
   let minLng = Infinity;
   let maxLng = -Infinity;
   let minLat = Infinity;
@@ -28,7 +28,7 @@ function ringNearCenter(ring: number[][], center: Coordinates, maxDeg: number): 
     center.lng < minLng ? minLng - center.lng : center.lng > maxLng ? center.lng - maxLng : 0;
   const dy =
     center.lat < minLat ? minLat - center.lat : center.lat > maxLat ? center.lat - maxLat : 0;
-  return dx <= maxDeg && dy <= maxDeg;
+  return Math.hypot(dx, dy);
 }
 
 export function pruneDistantIslands(
@@ -36,9 +36,16 @@ export function pruneDistantIslands(
   center: Coordinates
 ): CityBoundaryGeometry {
   if (geom.type !== 'MultiPolygon' || geom.coordinates.length <= 1) return geom;
-  const nearby = geom.coordinates.filter(
-    (poly) => poly[0] && ringNearCenter(poly[0], center, 1.2)
-  );
+  const scored = geom.coordinates
+    .filter((poly) => poly[0] && poly[0].length >= 4)
+    .map((poly) => ({ poly, dist: ringDistanceToCenter(poly[0], center) }));
+  if (scored.length === 0) return geom;
+
+  const minDist = Math.min(...scored.map((s) => s.dist));
+  const nearby = scored
+    .filter((s) => s.dist <= Math.max(0.18, minDist + 0.12))
+    .map((s) => s.poly);
+
   if (nearby.length === 0) return geom;
   if (nearby.length === 1) {
     return { type: 'Polygon', coordinates: nearby[0] };

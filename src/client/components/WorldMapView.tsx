@@ -463,9 +463,7 @@ export function WorldMapView({
           const fogStyle = getFogLayerStyle(theme || 'light');
           map.addSource('fog-mask', {
             type: 'geojson',
-            data: generateFogMaskGeoJSON(fogFootprints ?? footprints, trails, {
-              cityBoundaries: cityBoundariesRef.current,
-            }) as any,
+            data: generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any,
           });
           map.addLayer({
             id: 'fog-mask-fill',
@@ -1055,16 +1053,12 @@ export function WorldMapView({
 
       const fogSrc = map.getSource('fog-mask') as maplibregl.GeoJSONSource | undefined;
       if (fogSrc?.setData) {
-        fogSrc.setData(
-          generateFogMaskGeoJSON(fogFootprints ?? footprints, trails, {
-            cityBoundaries,
-          }) as any
-        );
+        fogSrc.setData(generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any);
       }
     } catch {
       // Ignore update errors before style ready
     }
-  }, [footprints, fogFootprints, trails, cityBoundaries, mapReady]);
+  }, [footprints, fogFootprints, trails, mapReady]);
 
   // Update Polaroid markers dynamically based on map zoom (auto-cluster overlapping/nearby pins)
   useEffect(() => {

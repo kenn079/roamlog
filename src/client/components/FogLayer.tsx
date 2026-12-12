@@ -1,9 +1,4 @@
 import type { Footprint, Trail, FlightArc } from '../../shared/types';
-import {
-  extractCityOuterRings,
-  getFootprintCityKey,
-  type CityBoundaryGeometry,
-} from '../lib/cityBoundaries';
 
 export interface FogStyle {
   fillColor: string;
@@ -84,9 +79,17 @@ function createTrailBufferHole(points: { lat: number; lng: number }[], bufferKm 
   return loop;
 }
 
+function haversineApproxKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const dLat = (lat2 - lat1) * 110.574;
+  const avgLatRad = (((lat1 + lat2) / 2) * Math.PI) / 180;
+  const dLng = (lng2 - lng1) * 111.32 * Math.cos(avgLatRad);
+  return Math.hypot(dLat, dLng);
+}
+
 /**
  * Generate inverted mask GeoJSON for MapLibre.
- * The outer ring covers the globe; inner rings are holes cleared by footprints and trails.
+ * The outer ring covers the globe; inner rings are strictly non-overlapping holes
+ * so WebGL Earcut triangulation never produces diagonal streak artifacts.
  */
 export function generateFogMaskGeoJSON(
   footprints: Footprint[],
@@ -94,12 +97,10 @@ export function generateFogMaskGeoJSON(
   options?: {
     footprintRadiusKm?: number;
     trailBufferKm?: number;
-    cityBoundaries?: Record<string, CityBoundaryGeometry>;
   }
 ): GeoJSON.FeatureCollection {
   const radius = options?.footprintRadiusKm ?? 25;
   const trailBuffer = options?.trailBufferKm ?? 3;
-  const cityBoundaries = options?.cityBoundaries;
 
   // Huge outer polygon covering the world
   const outerWorldRing: [number, number][] = [
@@ -111,30 +112,24 @@ export function generateFogMaskGeoJSON(
   ];
 
   const holes: [number, number][][] = [];
-  const matchedCityGeoms: CityBoundaryGeometry[] = [];
-  const seenCityKeys = new Set<string>();
+  const placedCircles: Array<{ lat: number; lng: number; radiusKm: number }> = [];
 
-  // Footprints: use full city administrative boundary polygons when available; fall back to circle only if boundary not yet loaded
+  // Footprints: keep strictly disjoint circular holes (min separation > 2 * radius + buffer)
+  // so two holes never intersect and break MapLibre's Earcut polygon triangulation.
+  const minSeparationKm = radius * 2.15;
   for (const fp of footprints) {
     if (!fp.coordinates || !Number.isFinite(fp.coordinates.lat) || !Number.isFinite(fp.coordinates.lng)) {
       continue;
     }
-    const cityKey = cityBoundaries ? getFootprintCityKey(fp) : null;
-    const cityGeom = cityKey && cityBoundaries ? cityBoundaries[cityKey] : undefined;
-    if (cityKey && cityGeom) {
-      if (!seenCityKeys.has(cityKey)) {
-        seenCityKeys.add(cityKey);
-        matchedCityGeoms.push(cityGeom);
-      }
-      continue;
-    }
-    const circle = createCircleHoleCoordinates(fp.coordinates.lng, fp.coordinates.lat, radius, 18);
-    holes.push(circle);
-  }
+    const { lat, lng } = fp.coordinates;
+    const overlapsExisting = placedCircles.some(
+      (c) => haversineApproxKm(lat, lng, c.lat, c.lng) < minSeparationKm
+    );
+    if (overlapsExisting) continue;
 
-  if (matchedCityGeoms.length > 0) {
-    const cityRings = extractCityOuterRings(matchedCityGeoms);
-    holes.push(...cityRings);
+    placedCircles.push({ lat, lng, radiusKm: radius });
+    const circle = createCircleHoleCoordinates(lng, lat, radius, 18);
+    holes.push(circle);
   }
 
   // Trails corridor holes

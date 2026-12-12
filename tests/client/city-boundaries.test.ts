@@ -1,11 +1,16 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+vi.mock('maplibre-gl', () => ({
+  default: { Map: vi.fn(), Marker: vi.fn(), NavigationControl: vi.fn() },
+}));
 import {
   clearCityBoundaryCache,
   extractCityOuterRings,
   fetchCityBoundary,
   getCachedCityBoundaries,
   getCityBoundaryKey,
+  pruneDistantIslands,
   type CityBoundaryGeometry,
 } from '../../src/client/lib/cityBoundaries';
 import { generateFogMaskGeoJSON } from '../../src/client/components/FogLayer';
@@ -108,14 +113,41 @@ describe('Full City Administrative Boundary Illumination', () => {
     expect(polyFeatures[0].geometry).toEqual(TAIPEI_POLY);
   });
 
-  it('uses real city boundary rings in FogLayer and deduplicates nested rings (e.g. Taipei inside New Taipei)', () => {
+  it('prunes distant offshore islands from MultiPolygon cities and keeps FogLayer holes strictly non-overlapping', () => {
     const outerRings = extractCityOuterRings([TAIPEI_POLY, NEW_TAIPEI_POLY]);
-    // New Taipei encloses Taipei, so only New Taipei's outer ring should remain to avoid Earcut hole inversion
     expect(outerRings).toHaveLength(1);
     expect(outerRings[0]).toEqual(NEW_TAIPEI_POLY.coordinates[0]);
 
-    const fp: Footprint = {
-      id: 'fp-tp',
+    // MultiPolygon with mainland near center + distant ocean island ~1.0 deg away
+    const tokyoWithIsland: CityBoundaryGeometry = {
+      type: 'MultiPolygon',
+      coordinates: [
+        [
+          [
+            [139.5, 35.5],
+            [139.9, 35.5],
+            [139.9, 35.85],
+            [139.5, 35.85],
+            [139.5, 35.5],
+          ],
+        ],
+        [
+          [
+            [139.3, 34.6],
+            [139.5, 34.6],
+            [139.5, 34.8],
+            [139.3, 34.8],
+            [139.3, 34.6],
+          ],
+        ],
+      ],
+    };
+    const pruned = pruneDistantIslands(tokyoWithIsland, { lat: 35.71, lng: 139.81 });
+    expect(pruned.type).toBe('Polygon');
+
+    // Multiple nearby footprints in the same city must produce only 1 disjoint fog hole (no Earcut overlap)
+    const fp1: Footprint = {
+      id: 'fp-tp-1',
       title: '台北101',
       coordinates: { lat: 25.0339, lng: 121.5645 },
       countryCode: 'TW',
@@ -132,15 +164,16 @@ describe('Full City Administrative Boundary Illumination', () => {
       extensions: {},
       createdAt: '2026-01-01T00:00:00Z',
     };
+    const fp2: Footprint = {
+      ...fp1,
+      id: 'fp-tp-2',
+      title: '西門町',
+      coordinates: { lat: 25.0422, lng: 121.5081 },
+    };
 
-    const key = getCityBoundaryKey('台北市', 'TW');
-    const fog = generateFogMaskGeoJSON([fp], [], {
-      cityBoundaries: { [key]: TAIPEI_POLY },
-    });
-
+    const fog = generateFogMaskGeoJSON([fp1, fp2], []);
     const coords = (fog.features[0].geometry as GeoJSON.Polygon).coordinates;
-    // Outer world ring + Taipei real polygon ring (NOT a 19-point circle)
+    // Outer world ring + 1 non-overlapping hole (instead of 2 intersecting holes)
     expect(coords).toHaveLength(2);
-    expect(coords[1]).toEqual(TAIPEI_POLY.coordinates[0]);
   });
 });
