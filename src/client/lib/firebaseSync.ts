@@ -30,7 +30,15 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseConfig } from './firebaseConfig';
 import { compressImage } from './image';
-import type { BackupPayload, Companion, Footprint, Trip, Wish, Trail } from '../../shared/types';
+import type {
+  BackupPayload,
+  Companion,
+  Footprint,
+  PolaroidPreferences,
+  Trip,
+  Wish,
+  Trail,
+} from '../../shared/types';
 
 let appInstance: FirebaseApp | null = null;
 let authInstance: Auth | null = null;
@@ -201,12 +209,15 @@ export async function saveRemoteDeletedIds(uid: string, ids: string[]): Promise<
 export async function fetchRemoteFirebaseData(uid: string): Promise<BackupPayload> {
   const db = getFirebaseFirestore();
 
-  const [fpSnap, wishSnap, tripSnap, compSnap, trailSnap] = await Promise.all([
+  const [fpSnap, wishSnap, tripSnap, compSnap, trailSnap, polaroidPrefsSnap] = await Promise.all([
     getDocs(collection(db, 'users', uid, 'footprints')),
     getDocs(collection(db, 'users', uid, 'wishes')),
     getDocs(collection(db, 'users', uid, 'trips')),
     getDocs(collection(db, 'users', uid, 'companions')),
     getDocs(collection(db, 'users', uid, 'trails')),
+    typeof getDoc === 'function'
+      ? getDoc(doc(db, 'users', uid, 'meta', 'polaroidStyles')).catch(() => null)
+      : Promise.resolve(null),
   ]);
 
   const footprints: Footprint[] = fpSnap.docs.map((d) => d.data() as Footprint);
@@ -227,6 +238,10 @@ export async function fetchRemoteFirebaseData(uid: string): Promise<BackupPayloa
   });
   const companions: Companion[] = compSnap.docs.map((d) => d.data() as Companion);
   const trails: Trail[] = trailSnap.docs.map((d) => d.data() as Trail);
+  const polaroidPreferences =
+    polaroidPrefsSnap && typeof polaroidPrefsSnap.exists === 'function' && polaroidPrefsSnap.exists()
+      ? (polaroidPrefsSnap.data() as PolaroidPreferences)
+      : undefined;
 
   return {
     version: 1,
@@ -236,6 +251,7 @@ export async function fetchRemoteFirebaseData(uid: string): Promise<BackupPayloa
     trips,
     companions,
     trails,
+    ...(polaroidPreferences ? { polaroidPreferences } : {}),
   };
 }
 
@@ -418,7 +434,13 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
     await addBatchOp(ref, tr);
   }
 
-  // 6. Meta doc
+  // 6. Polaroid style preferences (wall mode + per-card custom styles)
+  if (payload.polaroidPreferences) {
+    const prefsRef = doc(db, 'users', uid, 'meta', 'polaroidStyles');
+    await addBatchOp(prefsRef, payload.polaroidPreferences);
+  }
+
+  // 7. Meta doc
   const metaRef = doc(db, 'users', uid, 'meta', 'sync');
   await addBatchOp(metaRef, {
     lastModified: new Date().toISOString(),
@@ -466,6 +488,12 @@ export function subscribeToFirebaseChanges(
     onRemoteUpdate();
   });
 
+  // Listen to polaroid style preferences
+  const unsubPolaroidPrefs = onSnapshot(doc(db, 'users', uid, 'meta', 'polaroidStyles'), () => {
+    if (initialLoad) return;
+    onRemoteUpdate();
+  });
+
   // Allow initial listener setup without false trigger
   setTimeout(() => {
     initialLoad = false;
@@ -476,5 +504,6 @@ export function subscribeToFirebaseChanges(
     unsubWish();
     unsubTrip();
     unsubTrail();
+    unsubPolaroidPrefs();
   };
 }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import type { PolaroidPreferences } from '../../shared/types';
 
 export type PolaroidPresetId =
   | 'classic'
@@ -56,7 +57,9 @@ export const POLAROID_STYLES: readonly PolaroidStyleDefinition[] = [
 
 export const POLAROID_WALL_MODE_KEY = 'roamlog-polaroid-wall-mode';
 export const POLAROID_CUSTOM_MAP_KEY = 'roamlog-polaroid-custom-styles';
+export const POLAROID_PREFS_UPDATED_AT_KEY = 'roamlog-polaroid-prefs-updated-at';
 const POLAROID_STYLE_EVENT = 'roamlog-polaroid-style-change';
+const POLAROID_USER_MUTATION_EVENT = 'roamlog-polaroid-user-mutation';
 
 const VALID_PRESET_IDS = new Set<string>(POLAROID_STYLES.map((s) => s.id));
 
@@ -100,30 +103,85 @@ export function readStoredCustomStyles(): Record<string, PolaroidPresetId> {
   }
 }
 
-function notifyStyleChange(): void {
+function notifyStyleChange(isUserMutation = false): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event(POLAROID_STYLE_EVENT));
+    if (isUserMutation) {
+      window.dispatchEvent(new Event(POLAROID_USER_MUTATION_EVENT));
+    }
+  }
+}
+
+export function readStoredPrefsUpdatedAt(): string {
+  try {
+    return localStorage.getItem(POLAROID_PREFS_UPDATED_AT_KEY) || '';
+  } catch {
+    return '';
   }
 }
 
 export function writeStoredWallMode(mode: PolaroidWallMode): void {
+  const now = new Date().toISOString();
   try {
     localStorage.setItem(POLAROID_WALL_MODE_KEY, mode);
+    localStorage.setItem(POLAROID_PREFS_UPDATED_AT_KEY, now);
   } catch {
     // ignore storage errors
   }
-  notifyStyleChange();
+  notifyStyleChange(true);
 }
 
 export function writeStoredCustomStyle(footprintId: string, styleId: PolaroidPresetId): void {
   const current = readStoredCustomStyles();
   const next = { ...current, [footprintId]: styleId };
+  const now = new Date().toISOString();
   try {
     localStorage.setItem(POLAROID_CUSTOM_MAP_KEY, JSON.stringify(next));
+    localStorage.setItem(POLAROID_PREFS_UPDATED_AT_KEY, now);
   } catch {
     // ignore storage errors
   }
-  notifyStyleChange();
+  notifyStyleChange(true);
+}
+
+export function exportPolaroidPreferences(): PolaroidPreferences {
+  return {
+    wallMode: readStoredWallMode(),
+    customStyles: readStoredCustomStyles(),
+    updatedAt: readStoredPrefsUpdatedAt(),
+  };
+}
+
+export function applyPolaroidPreferences(prefs: PolaroidPreferences | undefined | null): void {
+  if (!prefs) return;
+  const nextWallMode: PolaroidWallMode = isPolaroidWallMode(prefs.wallMode)
+    ? prefs.wallMode
+    : 'classic';
+  const nextCustom: Record<string, PolaroidPresetId> = {};
+  if (prefs.customStyles && typeof prefs.customStyles === 'object') {
+    for (const [k, v] of Object.entries(prefs.customStyles)) {
+      if (isPolaroidPresetId(v)) {
+        nextCustom[k] = v;
+      }
+    }
+  }
+  try {
+    localStorage.setItem(POLAROID_WALL_MODE_KEY, nextWallMode);
+    localStorage.setItem(POLAROID_CUSTOM_MAP_KEY, JSON.stringify(nextCustom));
+    if (prefs.updatedAt) {
+      localStorage.setItem(POLAROID_PREFS_UPDATED_AT_KEY, prefs.updatedAt);
+    }
+  } catch {
+    // ignore storage errors
+  }
+  // Notify UI without firing user-mutation event (prevents sync echo loops)
+  notifyStyleChange(false);
+}
+
+export function onPolaroidUserStyleChange(listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(POLAROID_USER_MUTATION_EVENT, listener);
+  return () => window.removeEventListener(POLAROID_USER_MUTATION_EVENT, listener);
 }
 
 export function resolveFootprintPolaroidStyle(

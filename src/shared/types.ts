@@ -170,6 +170,12 @@ export interface CreateWishInput {
 
 // ─── Backup ──────────────────────────────────────────────────────
 
+export interface PolaroidPreferences {
+  wallMode: string;
+  customStyles: Record<string, string>;
+  updatedAt: string;
+}
+
 export interface BackupPayload {
   version: number;
   exportedAt: string;
@@ -178,6 +184,7 @@ export interface BackupPayload {
   trips: Trip[];
   wishes?: Wish[];
   trails?: Trail[];
+  polaroidPreferences?: PolaroidPreferences;
 }
 
 // ─── Google Cloud Sync ──────────────────────────────────────────

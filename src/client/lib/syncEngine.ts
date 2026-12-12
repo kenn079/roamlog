@@ -10,6 +10,7 @@ import type {
   Companion,
   Footprint,
   PhotoItem,
+  PolaroidPreferences,
   Trip,
   TripDay,
   TripItem,
@@ -96,6 +97,12 @@ export function mergeBackupStores(
     })),
   }));
 
+  const mergedPolaroidPreferences = mergePolaroidPreferences(
+    local.polaroidPreferences,
+    remote.polaroidPreferences,
+    isDeleted
+  );
+
   const merged: BackupPayload = {
     version: Math.max(local.version || 1, remote.version || 1),
     exportedAt: new Date().toISOString(),
@@ -104,6 +111,7 @@ export function mergeBackupStores(
     trips: mergedTrips,
     wishes: mergedWishes,
     trails: mergedTrails,
+    ...(mergedPolaroidPreferences ? { polaroidPreferences: mergedPolaroidPreferences } : {}),
   };
 
   const localSerialized = serializeForDiff(local);
@@ -200,7 +208,65 @@ function serializeForDiff(payload: BackupPayload): string {
         pointsCount: (t.points || []).length,
       }))
       .sort((a, b) => a.id.localeCompare(b.id)),
+    polaroidPreferences: payload.polaroidPreferences
+      ? {
+          wallMode: payload.polaroidPreferences.wallMode || 'classic',
+          customStyles: Object.entries(payload.polaroidPreferences.customStyles || {}).sort(
+            ([a], [b]) => a.localeCompare(b)
+          ),
+        }
+      : null,
   });
+}
+
+function mergePolaroidPreferences(
+  local: PolaroidPreferences | undefined,
+  remote: PolaroidPreferences | undefined,
+  isDeleted: (id: string) => boolean
+): PolaroidPreferences | undefined {
+  if (!local && !remote) return undefined;
+
+  const filterCustom = (map: Record<string, string> | undefined): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (!map) return out;
+    for (const [k, v] of Object.entries(map)) {
+      if (!isDeleted(k) && typeof v === 'string') {
+        out[k] = v;
+      }
+    }
+    return out;
+  };
+
+  if (!local && remote) {
+    return {
+      wallMode: remote.wallMode || 'classic',
+      customStyles: filterCustom(remote.customStyles),
+      updatedAt: remote.updatedAt || '',
+    };
+  }
+  if (local && !remote) {
+    return {
+      wallMode: local.wallMode || 'classic',
+      customStyles: filterCustom(local.customStyles),
+      updatedAt: local.updatedAt || '',
+    };
+  }
+
+  const localTs = local!.updatedAt || '';
+  const remoteTs = remote!.updatedAt || '';
+  const remoteWins = remoteTs > localTs;
+
+  const localCustom = filterCustom(local!.customStyles);
+  const remoteCustom = filterCustom(remote!.customStyles);
+  const mergedCustom = remoteWins
+    ? { ...localCustom, ...remoteCustom }
+    : { ...remoteCustom, ...localCustom };
+
+  return {
+    wallMode: remoteWins ? remote!.wallMode || 'classic' : local!.wallMode || 'classic',
+    customStyles: mergedCustom,
+    updatedAt: remoteWins ? remoteTs : localTs,
+  };
 }
 
 function mergeCompanions(local: Companion[], remote: Companion[]): Companion[] {

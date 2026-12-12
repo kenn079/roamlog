@@ -33,6 +33,11 @@ import { StatsBar } from './components/StatsBar';
 import { WorldMapView } from './components/WorldMapView';
 import { PolaroidGalleryView } from './components/PolaroidGalleryView';
 import { PolaroidModal } from './components/PolaroidModal';
+import {
+  applyPolaroidPreferences,
+  exportPolaroidPreferences,
+  onPolaroidUserStyleChange,
+} from './lib/polaroidStyles';
 import { CheckInModal } from './components/CheckInModal';
 import { RetroImportModal } from './components/RetroImportModal';
 import { WishModal } from './components/WishModal';
@@ -283,6 +288,7 @@ export function App(): React.ReactElement {
         if (storedTrails.length > 0) {
           localPayload.trails = exportSyncableTrailsSummary(storedTrails, 450000);
         }
+        localPayload.polaroidPreferences = exportPolaroidPreferences();
         const remote = await fetchRemoteFirebaseData(uid);
 
         // Delete any tombstoned items that still exist in remote Firestore
@@ -308,6 +314,9 @@ export function App(): React.ReactElement {
 
         if (localChanged) {
           await api.importBackup(merged);
+          if (merged.polaroidPreferences) {
+            applyPolaroidPreferences(merged.polaroidPreferences);
+          }
           const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
           setTrails(updatedTrails);
           await loadAll(filter);
@@ -377,9 +386,13 @@ export function App(): React.ReactElement {
         if (storedTrails.length > 0) {
           localPayload.trails = exportSyncableTrailsSummary(storedTrails, 450000);
         }
+        localPayload.polaroidPreferences = exportPolaroidPreferences();
         const { merged, localChanged } = mergeBackupStores(localPayload, remote, deletedSet);
         if (localChanged) {
           await api.importBackup(merged);
+          if (merged.polaroidPreferences) {
+            applyPolaroidPreferences(merged.polaroidPreferences);
+          }
           const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
           setTrails(updatedTrails);
           await loadAll(filter);
@@ -400,9 +413,24 @@ export function App(): React.ReactElement {
     };
     window.addEventListener('online', onOnline);
 
+    let polaroidSyncTimer: number | null = null;
+    const unsubLocalPolaroid = onPolaroidUserStyleChange(() => {
+      if (polaroidSyncTimer !== null) {
+        window.clearTimeout(polaroidSyncTimer);
+      }
+      polaroidSyncTimer = window.setTimeout(() => {
+        polaroidSyncTimer = null;
+        runSync(firebaseUser.uid);
+      }, 350);
+    });
+
     return () => {
       unsubscribe();
       window.removeEventListener('online', onOnline);
+      unsubLocalPolaroid();
+      if (polaroidSyncTimer !== null) {
+        window.clearTimeout(polaroidSyncTimer);
+      }
     };
   }, [firebaseUser?.uid]);
 

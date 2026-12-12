@@ -7,10 +7,14 @@ import { PolaroidGalleryView } from '../../src/client/components/PolaroidGallery
 import { PolaroidModal } from '../../src/client/components/PolaroidModal';
 import {
   POLAROID_CUSTOM_MAP_KEY,
+  POLAROID_PREFS_UPDATED_AT_KEY,
   POLAROID_STYLES,
   POLAROID_WALL_MODE_KEY,
+  applyPolaroidPreferences,
+  exportPolaroidPreferences,
 } from '../../src/client/lib/polaroidStyles';
-import type { Footprint } from '../../src/shared/types';
+import { mergeBackupStores } from '../../src/client/lib/syncEngine';
+import type { BackupPayload, Footprint } from '../../src/shared/types';
 
 function makeFootprint(id: string, title: string): Footprint {
   return {
@@ -42,6 +46,7 @@ describe('Polaroid styles switcher & Christmas editions', () => {
   beforeEach(() => {
     localStorage.removeItem(POLAROID_WALL_MODE_KEY);
     localStorage.removeItem(POLAROID_CUSTOM_MAP_KEY);
+    localStorage.removeItem(POLAROID_PREFS_UPDATED_AT_KEY);
   });
 
   it('does not change card style before clicking the style button and opens detail normally', () => {
@@ -147,5 +152,46 @@ describe('Polaroid styles switcher & Christmas editions', () => {
       'xmas-plaid'
     );
     expect(screen.getByTestId('polaroid-chin-art-xmas-plaid')).toBeInTheDocument();
+  });
+
+  it('merges polaroidPreferences across devices in mergeBackupStores and applies them cleanly', () => {
+    const basePayload: BackupPayload = {
+      version: 1,
+      exportedAt: '2026-12-12T10:00:00Z',
+      companions: [],
+      footprints: [],
+      trips: [],
+      wishes: [],
+      trails: [],
+    };
+
+    const local: BackupPayload = {
+      ...basePayload,
+      polaroidPreferences: {
+        wallMode: 'xmas-snow',
+        customStyles: { 'fp-1': 'xmas-hat' },
+        updatedAt: '2026-12-12T10:00:00Z',
+      },
+    };
+    const remote: BackupPayload = {
+      ...basePayload,
+      polaroidPreferences: {
+        wallMode: 'custom',
+        customStyles: { 'fp-2': 'xmas-sleigh' },
+        updatedAt: '2026-12-12T12:00:00Z',
+      },
+    };
+
+    const { merged, localChanged, remoteChanged } = mergeBackupStores(local, remote);
+    expect(localChanged).toBe(true);
+    expect(remoteChanged).toBe(true);
+    expect(merged.polaroidPreferences).toEqual({
+      wallMode: 'custom',
+      customStyles: { 'fp-1': 'xmas-hat', 'fp-2': 'xmas-sleigh' },
+      updatedAt: '2026-12-12T12:00:00Z',
+    });
+
+    applyPolaroidPreferences(merged.polaroidPreferences);
+    expect(exportPolaroidPreferences()).toEqual(merged.polaroidPreferences);
   });
 });
