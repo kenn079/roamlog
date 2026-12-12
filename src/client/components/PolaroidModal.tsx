@@ -15,11 +15,12 @@ import {
 } from 'lucide-react';
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
-import type { Companion, CreateFootprintInput, Footprint, PhotoItem } from '../../shared/types';
+import type { Companion, CreateFootprintInput, Footprint, PhotoItem, Trip } from '../../shared/types';
 
 export interface PolaroidModalProps {
   footprint: Footprint;
   companions?: Companion[];
+  trips?: Trip[];
   onClose: () => void;
   onDelete: (id: string) => void;
   onUpdate?: (id: string, patch: Partial<CreateFootprintInput>) => Promise<Footprint | void> | void;
@@ -28,6 +29,7 @@ export interface PolaroidModalProps {
 export function PolaroidModal({
   footprint,
   companions = [],
+  trips = [],
   onClose,
   onDelete,
   onUpdate,
@@ -47,6 +49,8 @@ export function PolaroidModal({
   const [editCompanionIds, setEditCompanionIds] = useState<string[]>(
     footprint.companions.map((c) => c.id)
   );
+  const [editTripId, setEditTripId] = useState<string>(footprint.tripId ?? '');
+  const [editTripDayId, setEditTripDayId] = useState<string>(footprint.tripDayId ?? '');
 
   function resetDraftFromFootprint() {
     setEditTitle(footprint.title);
@@ -57,6 +61,8 @@ export function PolaroidModal({
     setEditRating(footprint.rating);
     setEditPhotos(footprint.photos);
     setEditCompanionIds(footprint.companions.map((c) => c.id));
+    setEditTripId(footprint.tripId ?? '');
+    setEditTripDayId(footprint.tripDayId ?? '');
   }
 
   useEffect(() => {
@@ -114,7 +120,13 @@ export function PolaroidModal({
     const trimmedTitle = editTitle.trim() || footprint.title;
     setSaving(true);
     try {
-      await onUpdate(footprint.id, {
+      const selectedTrip = trips.find((t) => t.id === editTripId) ?? null;
+      const resolvedTripDayId = selectedTrip
+        ? editTripDayId && selectedTrip.days.some((d) => d.id === editTripDayId)
+          ? editTripDayId
+          : selectedTrip.days[0]?.id ?? null
+        : null;
+      const patch: Partial<CreateFootprintInput> = {
         title: trimmedTitle,
         visitedAt: editVisitedAt || footprint.visitedAt,
         cityName: editCityName.trim(),
@@ -123,12 +135,22 @@ export function PolaroidModal({
         rating: editRating,
         photos: editPhotos,
         companionIds: editCompanionIds,
-      });
+      };
+      if (trips.length > 0 || footprint.tripId) {
+        patch.tripId = editTripId || null;
+        patch.tripDayId = resolvedTripDayId;
+      }
+      await onUpdate(footprint.id, patch);
       setEditing(false);
     } finally {
       setSaving(false);
     }
   }
+
+  const linkedTrip = trips.find((t) => t.id === footprint.tripId) ?? null;
+  const linkedTripDay =
+    linkedTrip?.days.find((d) => d.id === footprint.tripDayId) ?? null;
+  const editingTripObj = trips.find((t) => t.id === editTripId) ?? null;
 
   const allAvailableCompanions = React.useMemo(() => {
     const map = new Map<string, Companion>();
@@ -419,6 +441,55 @@ export function PolaroidModal({
               </div>
             </div>
 
+            {trips.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                    歸屬旅程
+                  </label>
+                  <select
+                    aria-label="選擇歸屬旅程"
+                    value={editTripId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setEditTripId(nextId);
+                      const target = trips.find((t) => t.id === nextId);
+                      setEditTripDayId(target?.days[0]?.id ?? '');
+                    }}
+                    className="field w-full px-2.5 py-1.5 text-xs"
+                  >
+                    <option value="">獨立足跡（不歸屬特定旅程）</option>
+                    {trips.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {editingTripObj && editingTripObj.days.length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
+                      旅程天數
+                    </label>
+                    <select
+                      aria-label="選擇旅程天數"
+                      value={editTripDayId}
+                      onChange={(e) => setEditTripDayId(e.target.value)}
+                      className="field w-full px-2.5 py-1.5 text-xs"
+                    >
+                      {editingTripObj.days.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          Day {d.dayNumber}
+                          {d.date ? ` (${d.date})` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
+
             {allAvailableCompanions.length > 0 && (
               <div>
                 <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
@@ -494,6 +565,37 @@ export function PolaroidModal({
               <p className="text-paper-ink/85 text-sm leading-relaxed whitespace-pre-wrap bg-paper-ink/5 p-3 rounded-lg border-l-2 border-accent">
                 {footprint.note}
               </p>
+            )}
+
+            {/* Trip Link Badge / Quick Add to Trip */}
+            {(linkedTrip || (trips.length > 0 && onUpdate)) && (
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                {linkedTrip ? (
+                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-moss/12 border border-moss/25 text-xs font-semibold text-moss">
+                    <Tent className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate max-w-[200px]">
+                      {linkedTrip.title}
+                      {linkedTripDay ? ` · Day ${linkedTripDay.dayNumber}` : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <span className="text-[11px] text-paper-ink/55">尚未歸屬旅程</span>
+                )}
+
+                {onUpdate && trips.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetDraftFromFootprint();
+                      setEditing(true);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent/12 hover:bg-accent/20 text-accent transition cursor-pointer"
+                  >
+                    <Tent className="w-3 h-3" />
+                    <span>{linkedTrip ? '變更旅程' : '＋加入旅程'}</span>
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Date & Companions Footer */}

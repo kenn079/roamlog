@@ -333,6 +333,16 @@ export const api = {
         const idx = store.footprints.findIndex((f) => f.id === id);
         if (idx === -1) throw new Error('Footprint not found');
         const prev = store.footprints[idx];
+        const now = new Date().toISOString();
+        const nextTripId = patch.tripId !== undefined ? patch.tripId : prev.tripId;
+        let nextTripDayId = patch.tripDayId !== undefined ? patch.tripDayId : prev.tripDayId;
+        if (!nextTripId) {
+          nextTripDayId = null;
+        } else if (!nextTripDayId) {
+          const targetTrip = store.trips.find((t) => t.id === nextTripId);
+          nextTripDayId = targetTrip?.days[0]?.id ?? null;
+        }
+
         const updated: Footprint = {
           ...prev,
           title: patch.title ?? prev.title,
@@ -349,14 +359,58 @@ export const api = {
             patch.companionIds !== undefined
               ? store.companions.filter((c) => patch.companionIds!.includes(c.id))
               : prev.companions,
-          updatedAt: new Date().toISOString(),
+          tripId: nextTripId ?? null,
+          tripDayId: nextTripDayId ?? null,
+          updatedAt: now,
         };
         store.footprints[idx] = updated;
-        for (const t of store.trips) {
-          for (const d of t.days) {
-            for (const it of d.items) {
-              if (it.footprintId === id) {
-                it.footprint = updated;
+
+        const tripLinkChanged =
+          (patch.tripId !== undefined || patch.tripDayId !== undefined) &&
+          (updated.tripId !== prev.tripId || updated.tripDayId !== prev.tripDayId);
+
+        if (tripLinkChanged) {
+          // Remove from any previous trip days
+          for (const t of store.trips) {
+            let changed = false;
+            for (const d of t.days) {
+              const before = d.items.length;
+              d.items = d.items.filter((it) => it.footprintId !== id);
+              if (d.items.length !== before) changed = true;
+            }
+            if (changed) t.updatedAt = now;
+          }
+          // Attach to the new trip day if assigned
+          if (updated.tripId && updated.tripDayId) {
+            const targetTrip = store.trips.find((t) => t.id === updated.tripId);
+            const targetDay = targetTrip?.days.find((d) => d.id === updated.tripDayId);
+            if (targetTrip && targetDay) {
+              targetDay.items.push({
+                id: uid(),
+                tripId: targetTrip.id,
+                tripDayId: targetDay.id,
+                title: updated.title,
+                sortOrder: targetDay.items.length,
+                plannedTime: undefined,
+                coordinates: updated.coordinates,
+                note: updated.note,
+                footprintId: updated.id,
+                footprint: updated,
+                extensions: {},
+              });
+              targetTrip.updatedAt = now;
+            }
+          }
+        } else {
+          for (const t of store.trips) {
+            for (const d of t.days) {
+              for (const it of d.items) {
+                if (it.footprintId === id) {
+                  it.title = updated.title;
+                  it.coordinates = updated.coordinates;
+                  it.note = updated.note;
+                  it.footprint = updated;
+                }
               }
             }
           }

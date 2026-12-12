@@ -325,4 +325,71 @@ describe('StatsBar & PolaroidModal', () => {
     expect(screen.getAllByText('阿里山日出').length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText('2024-08-20 · 東京')).not.toBeInTheDocument();
   });
+
+  it('allows adding an existing Polaroid footprint into a trip and day', async () => {
+    const fp: Footprint = {
+      id: 'fp-add-trip',
+      title: '金閣寺',
+      coordinates: { lat: 35.0394, lng: 135.7292 },
+      countryCode: 'JP',
+      countryName: '日本',
+      cityName: '京都',
+      visitedAt: '2025-11-10',
+      photos: [],
+      note: '金光閃閃',
+      rating: 5,
+      weather: null,
+      companions: [],
+      tripId: null,
+      tripDayId: null,
+      extensions: {},
+      createdAt: '2025-11-10T08:00:00Z',
+    };
+
+    const sampleTrips = [
+      {
+        id: 'trip-kyoto',
+        title: '京都賞楓行',
+        startDate: '2025-11-09',
+        endDate: '2025-11-12',
+        status: 'active' as const,
+        coverPhoto: null,
+        summaryNote: '',
+        companions: [],
+        days: [
+          { id: 'day-1', tripId: 'trip-kyoto', dayNumber: 1, date: '2025-11-09', title: 'Day 1', items: [] },
+          { id: 'day-2', tripId: 'trip-kyoto', dayNumber: 2, date: '2025-11-10', title: 'Day 2', items: [] },
+        ],
+        extensions: {},
+        createdAt: '2025-11-01T00:00:00Z',
+      },
+    ];
+
+    const onUpdate = vi.fn().mockResolvedValue({ ...fp, tripId: 'trip-kyoto', tripDayId: 'day-2' });
+
+    render(
+      <PolaroidModal
+        footprint={fp}
+        trips={sampleTrips}
+        onClose={() => {}}
+        onDelete={() => {}}
+        onUpdate={onUpdate}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /＋加入旅程/i }));
+    fireEvent.change(screen.getByLabelText('選擇歸屬旅程'), { target: { value: 'trip-kyoto' } });
+    fireEvent.change(screen.getByLabelText('選擇旅程天數'), { target: { value: 'day-2' } });
+    fireEvent.click(screen.getByRole('button', { name: /儲存變更/i }));
+
+    await waitFor(() => {
+      expect(onUpdate).toHaveBeenCalledWith(
+        'fp-add-trip',
+        expect.objectContaining({
+          tripId: 'trip-kyoto',
+          tripDayId: 'day-2',
+        })
+      );
+    });
+  });
 });

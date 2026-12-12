@@ -333,7 +333,15 @@ export class TravelRepository {
           ? JSON.stringify(existing.weather)
           : null;
     const updatedTripId = patch.tripId !== undefined ? patch.tripId : existing.tripId;
-    const updatedTripDayId = patch.tripDayId !== undefined ? patch.tripDayId : existing.tripDayId;
+    let updatedTripDayId = patch.tripDayId !== undefined ? patch.tripDayId : existing.tripDayId;
+    if (!updatedTripId) {
+      updatedTripDayId = null;
+    } else if (!updatedTripDayId) {
+      const firstDay = this.db
+        .prepare('SELECT id FROM trip_days WHERE trip_id = ? ORDER BY day_number ASC LIMIT 1')
+        .get(updatedTripId) as { id: string } | undefined;
+      updatedTripDayId = firstDay?.id ?? null;
+    }
     const updatedExtensions = JSON.stringify(patch.extensions ?? existing.extensions);
     const updatedAt = new Date().toISOString();
 
@@ -371,6 +379,43 @@ export class TravelRepository {
       );
       for (const cid of patch.companionIds) {
         insertComp.run(id, cid);
+      }
+    }
+
+    const tripLinkChanged =
+      (patch.tripId !== undefined || patch.tripDayId !== undefined) &&
+      (updatedTripId !== existing.tripId || updatedTripDayId !== existing.tripDayId);
+
+    if (tripLinkChanged) {
+      const prevTripRows = this.db
+        .prepare('SELECT DISTINCT trip_id FROM trip_items WHERE footprint_id = ?')
+        .all(id) as Array<{ trip_id: string }>;
+      this.db.prepare('DELETE FROM trip_items WHERE footprint_id = ?').run(id);
+      for (const r of prevTripRows) {
+        this.touchTrip(r.trip_id);
+      }
+      if (updatedTripId && updatedTripDayId) {
+        const countRow = this.db
+          .prepare('SELECT COUNT(*) as cnt FROM trip_items WHERE trip_day_id = ?')
+          .get(updatedTripDayId) as { cnt: number };
+        const itemId = crypto.randomUUID();
+        this.db
+          .prepare(
+            `INSERT INTO trip_items (id, trip_id, trip_day_id, title, sort_order, planned_time, lat, lng, note, footprint_id)
+             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+          )
+          .run(
+            itemId,
+            updatedTripId,
+            updatedTripDayId,
+            updatedTitle,
+            countRow.cnt,
+            updatedLat,
+            updatedLng,
+            updatedNote,
+            id
+          );
+        this.touchTrip(updatedTripId);
       }
     }
 
