@@ -12,6 +12,8 @@ import {
 } from 'lucide-react';
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
+import { extractPhotoMetadata } from '../lib/exif';
+import { findMatchingTripDay } from '../lib/tripDateMatch';
 import type {
   Companion,
   Coordinates,
@@ -141,9 +143,37 @@ export function CheckInModal({
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    let appliedExifDate = false;
     for (const file of files) {
       if (file.type === 'image/svg+xml') continue;
       try {
+        if (!appliedExifDate) {
+          try {
+            const meta = await extractPhotoMetadata(file);
+            const exifDate = meta.visitedAt ? meta.visitedAt.slice(0, 10) : null;
+            if (exifDate) {
+              appliedExifDate = true;
+              setMonthOnlyMode(false);
+              setVisitedAt(exifDate);
+              if (meta.coordinates && !initialCoordinates) {
+                setCoordinates(meta.coordinates);
+                triggerEnrich(meta.coordinates, exifDate);
+              } else {
+                triggerEnrich(coordinates, exifDate);
+              }
+              if (selectedTripId) {
+                const tripObj = trips.find((t) => t.id === selectedTripId);
+                const matched = findMatchingTripDay(tripObj, exifDate);
+                if (matched) setSelectedTripDayId(matched.id);
+              }
+            } else if (meta.coordinates && !initialCoordinates) {
+              setCoordinates(meta.coordinates);
+              triggerEnrich(meta.coordinates, visitedAt);
+            }
+          } catch {
+            // EXIF extraction is best-effort
+          }
+        }
         const compressed = await compressImage(file);
         if (!compressed || !isSafePhotoUrl(compressed)) continue;
         try {
@@ -322,8 +352,14 @@ export function CheckInModal({
                 type={monthOnlyMode ? 'month' : 'date'}
                 value={visitedAt}
                 onChange={(e) => {
-                  setVisitedAt(e.target.value);
-                  triggerEnrich(coordinates, e.target.value);
+                  const nextDate = e.target.value;
+                  setVisitedAt(nextDate);
+                  triggerEnrich(coordinates, nextDate);
+                  if (selectedTripId) {
+                    const tripObj = trips.find((t) => t.id === selectedTripId);
+                    const matched = findMatchingTripDay(tripObj, nextDate);
+                    if (matched) setSelectedTripDayId(matched.id);
+                  }
                 }}
                 className="field w-full px-3 py-2 text-sm"
               />
@@ -452,46 +488,60 @@ export function CheckInModal({
           </div>
 
           {/* Optional Link to Trip */}
-          {trips.length > 0 && (
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div>
-                <label className="block text-xs text-ink-soft mb-1">歸屬旅程（選填）</label>
-                <select
-                  value={selectedTripId}
-                  onChange={(e) => {
-                    setSelectedTripId(e.target.value);
-                    setSelectedTripDayId('');
-                  }}
-                  className="field w-full px-2.5 py-1.5 text-xs"
-                >
-                  <option value="">獨立足跡（不歸屬特定旅程）</option>
-                  {trips.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.title}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {activeTrip && (
+          {trips.length > 0 && (() => {
+            const autoMatchedDay = activeTrip ? findMatchingTripDay(activeTrip, visitedAt) : null;
+            const isAutoMatched = Boolean(autoMatchedDay && autoMatchedDay.id === selectedTripDayId);
+            return (
+              <div className="grid grid-cols-2 gap-2 pt-1">
                 <div>
-                  <label className="block text-xs text-ink-soft mb-1">旅程天數</label>
+                  <label className="block text-xs text-ink-soft mb-1">歸屬旅程（選填）</label>
                   <select
-                    value={selectedTripDayId}
-                    onChange={(e) => setSelectedTripDayId(e.target.value)}
+                    aria-label="選擇歸屬旅程"
+                    value={selectedTripId}
+                    onChange={(e) => {
+                      const nextTripId = e.target.value;
+                      setSelectedTripId(nextTripId);
+                      const nextTrip = trips.find((t) => t.id === nextTripId);
+                      const matched = findMatchingTripDay(nextTrip, visitedAt);
+                      setSelectedTripDayId(matched?.id ?? '');
+                    }}
                     className="field w-full px-2.5 py-1.5 text-xs"
                   >
-                    <option value="">不指定天數</option>
-                    {activeTrip.days.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        Day {d.dayNumber} {d.title ? `· ${d.title}` : ''}
+                    <option value="">獨立足跡（不歸屬特定旅程）</option>
+                    {trips.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.title}
                       </option>
                     ))}
                   </select>
                 </div>
-              )}
-            </div>
-          )}
+
+                {activeTrip && (
+                  <div>
+                    <div className="flex items-center justify-between gap-1 mb-1">
+                      <label className="text-xs text-ink-soft">旅程天數</label>
+                      {isAutoMatched && (
+                        <span className="text-[10px] font-semibold text-moss">✓ 依日期自動對應</span>
+                      )}
+                    </div>
+                    <select
+                      aria-label="選擇旅程天數"
+                      value={selectedTripDayId}
+                      onChange={(e) => setSelectedTripDayId(e.target.value)}
+                      className="field w-full px-2.5 py-1.5 text-xs"
+                    >
+                      <option value="">不指定天數</option>
+                      {activeTrip.days.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          Day {d.dayNumber} {d.date ? `(${d.date})` : d.title ? `· ${d.title}` : ''}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex justify-end gap-2 pt-3 border-t border-line">
             <button type="button" onClick={onClose} className="btn-soft px-4 py-2 text-sm">

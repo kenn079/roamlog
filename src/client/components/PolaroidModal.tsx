@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
+import { findMatchingTripDay } from '../lib/tripDateMatch';
 import type { Companion, CreateFootprintInput, Footprint, PhotoItem, Trip } from '../../shared/types';
 
 export interface PolaroidModalProps {
@@ -334,7 +335,15 @@ export function PolaroidModal({
                   type="date"
                   aria-label="編輯造訪日期"
                   value={editVisitedAt}
-                  onChange={(e) => setEditVisitedAt(e.target.value)}
+                  onChange={(e) => {
+                    const nextDate = e.target.value;
+                    setEditVisitedAt(nextDate);
+                    if (editTripId) {
+                      const target = trips.find((t) => t.id === editTripId);
+                      const matched = findMatchingTripDay(target, nextDate);
+                      if (matched) setEditTripDayId(matched.id);
+                    }
+                  }}
                   className="field w-full px-2.5 py-1.5 text-xs"
                 />
               </div>
@@ -441,54 +450,66 @@ export function PolaroidModal({
               </div>
             </div>
 
-            {trips.length > 0 && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div>
-                  <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
-                    歸屬旅程
-                  </label>
-                  <select
-                    aria-label="選擇歸屬旅程"
-                    value={editTripId}
-                    onChange={(e) => {
-                      const nextId = e.target.value;
-                      setEditTripId(nextId);
-                      const target = trips.find((t) => t.id === nextId);
-                      setEditTripDayId(target?.days[0]?.id ?? '');
-                    }}
-                    className="field w-full px-2.5 py-1.5 text-xs"
-                  >
-                    <option value="">獨立足跡（不歸屬特定旅程）</option>
-                    {trips.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.title}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {editingTripObj && editingTripObj.days.length > 0 && (
+            {trips.length > 0 && (() => {
+              const autoMatchedDay = editingTripObj
+                ? findMatchingTripDay(editingTripObj, editVisitedAt)
+                : null;
+              const isAutoMatched = Boolean(autoMatchedDay && autoMatchedDay.id === editTripDayId);
+              return (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-semibold text-paper-ink/70 mb-1">
-                      旅程天數
+                      歸屬旅程
                     </label>
                     <select
-                      aria-label="選擇旅程天數"
-                      value={editTripDayId}
-                      onChange={(e) => setEditTripDayId(e.target.value)}
+                      aria-label="選擇歸屬旅程"
+                      value={editTripId}
+                      onChange={(e) => {
+                        const nextId = e.target.value;
+                        setEditTripId(nextId);
+                        const target = trips.find((t) => t.id === nextId);
+                        const matched = findMatchingTripDay(target, editVisitedAt);
+                        setEditTripDayId(matched?.id ?? target?.days[0]?.id ?? '');
+                      }}
                       className="field w-full px-2.5 py-1.5 text-xs"
                     >
-                      {editingTripObj.days.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          Day {d.dayNumber}
-                          {d.date ? ` (${d.date})` : ''}
+                      <option value="">獨立足跡（不歸屬特定旅程）</option>
+                      {trips.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title}
                         </option>
                       ))}
                     </select>
                   </div>
-                )}
-              </div>
-            )}
+
+                  {editingTripObj && editingTripObj.days.length > 0 && (
+                    <div>
+                      <div className="flex items-center justify-between gap-1 mb-1">
+                        <label className="text-[11px] font-semibold text-paper-ink/70">
+                          旅程天數
+                        </label>
+                        {isAutoMatched && (
+                          <span className="text-[10px] font-semibold text-moss">✓ 依日期對應</span>
+                        )}
+                      </div>
+                      <select
+                        aria-label="選擇旅程天數"
+                        value={editTripDayId}
+                        onChange={(e) => setEditTripDayId(e.target.value)}
+                        className="field w-full px-2.5 py-1.5 text-xs"
+                      >
+                        {editingTripObj.days.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            Day {d.dayNumber}
+                            {d.date ? ` (${d.date})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {allAvailableCompanions.length > 0 && (
               <div>

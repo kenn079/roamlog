@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Upload, MapPin, Check, AlertCircle, Search } from 'lucide-react';
 import { extractPhotoMetadata, type ParsedPhotoDraft } from '../lib/exif';
 import { api } from '../lib/api';
+import { findMatchingTripDay } from '../lib/tripDateMatch';
 import type { Companion, Coordinates, Trip, WeatherInfo } from '../../shared/types';
 
 export interface RetroImportModalProps {
@@ -108,24 +109,46 @@ export function RetroImportModal({
     if (!validDrafts.length) return;
     setImporting(true);
     try {
+      const selectedTrip = trips.find((t) => t.id === selectedTripId) ?? null;
       for (const d of validDrafts) {
+        const visitDate = d.visitedAt || new Date().toISOString().slice(0, 10);
         const uploadedPhoto = d.dataUrl
           ? await api.uploadPhoto(d.dataUrl, d.suggestedTitle, d.visitedAt ?? undefined)
           : null;
-        await api.createFootprint({
-          title: d.suggestedTitle,
-          coordinates: d.coordinates as Coordinates,
-          countryCode: d.countryCode,
-          countryName: d.countryName,
-          cityName: d.cityName,
-          visitedAt: d.visitedAt || new Date().toISOString().slice(0, 10),
-          photos: uploadedPhoto ? [uploadedPhoto] : [],
-          note: d.note,
-          rating: 5,
-          weather: d.weather,
-          companionIds: selectedCompanionIds,
-          tripId: selectedTripId || null,
-        });
+        const matchedDay = selectedTrip
+          ? findMatchingTripDay(selectedTrip, visitDate) ?? selectedTrip.days[0] ?? null
+          : null;
+
+        if (matchedDay) {
+          await api.addLiveTripCheckIn(matchedDay.id, {
+            title: d.suggestedTitle,
+            coordinates: d.coordinates as Coordinates,
+            countryCode: d.countryCode,
+            countryName: d.countryName,
+            cityName: d.cityName,
+            visitedAt: visitDate,
+            photos: uploadedPhoto ? [uploadedPhoto] : [],
+            note: d.note,
+            rating: 5,
+            weather: d.weather,
+            companionIds: selectedCompanionIds,
+          });
+        } else {
+          await api.createFootprint({
+            title: d.suggestedTitle,
+            coordinates: d.coordinates as Coordinates,
+            countryCode: d.countryCode,
+            countryName: d.countryName,
+            cityName: d.cityName,
+            visitedAt: visitDate,
+            photos: uploadedPhoto ? [uploadedPhoto] : [],
+            note: d.note,
+            rating: 5,
+            weather: d.weather,
+            companionIds: selectedCompanionIds,
+            tripId: selectedTripId || null,
+          });
+        }
       }
       onImported();
       onClose();
@@ -259,6 +282,16 @@ export function RetroImportModal({
                             · {d.weather.icon} {d.weather.tempC}°C
                           </span>
                         )}
+                        {selectedTripId && (() => {
+                          const tripObj = trips.find((t) => t.id === selectedTripId);
+                          const matched = findMatchingTripDay(tripObj, d.visitedAt);
+                          if (!matched) return null;
+                          return (
+                            <span className="px-2 py-0.5 rounded-full bg-moss/15 text-moss text-[10px] font-semibold">
+                              ✓ 自動對應 Day {matched.dayNumber}
+                            </span>
+                          );
+                        })()}
                       </div>
                     ) : (
                       <div className="flex items-center gap-2">
