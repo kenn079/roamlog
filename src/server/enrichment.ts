@@ -57,14 +57,188 @@ export interface PlaceSearchResult {
   cityName: string;
 }
 
+export type CityBoundaryGeometry = GeoJSON.Polygon | GeoJSON.MultiPolygon;
+
+function isPolygonGeometry(geom: unknown): geom is CityBoundaryGeometry {
+  if (!geom || typeof geom !== 'object') return false;
+  const g = geom as { type?: unknown; coordinates?: unknown };
+  if (g.type === 'Polygon' && Array.isArray(g.coordinates) && g.coordinates.length > 0) {
+    return Array.isArray(g.coordinates[0]) && g.coordinates[0].length >= 4;
+  }
+  if (g.type === 'MultiPolygon' && Array.isArray(g.coordinates) && g.coordinates.length > 0) {
+    return g.coordinates.some(
+      (poly) => Array.isArray(poly) && poly.length > 0 && Array.isArray(poly[0]) && poly[0].length >= 4
+    );
+  }
+  return false;
+}
+
+function ringNearCenter(ring: number[][], center: Coordinates, maxDeg: number): boolean {
+  let minLng = Infinity;
+  let maxLng = -Infinity;
+  let minLat = Infinity;
+  let maxLat = -Infinity;
+  for (const pt of ring) {
+    if (pt[0] < minLng) minLng = pt[0];
+    if (pt[0] > maxLng) maxLng = pt[0];
+    if (pt[1] < minLat) minLat = pt[1];
+    if (pt[1] > maxLat) maxLat = pt[1];
+  }
+  const dx =
+    center.lng < minLng ? minLng - center.lng : center.lng > maxLng ? center.lng - maxLng : 0;
+  const dy =
+    center.lat < minLat ? minLat - center.lat : center.lat > maxLat ? center.lat - maxLat : 0;
+  return dx <= maxDeg && dy <= maxDeg;
+}
+
+function pruneDistantIslands(
+  geom: CityBoundaryGeometry,
+  center: Coordinates
+): CityBoundaryGeometry {
+  if (geom.type !== 'MultiPolygon' || geom.coordinates.length <= 1) return geom;
+  const nearby = geom.coordinates.filter(
+    (poly) => poly[0] && ringNearCenter(poly[0], center, 1.2)
+  );
+  if (nearby.length === 0) return geom;
+  if (nearby.length === 1) {
+    return { type: 'Polygon', coordinates: nearby[0] };
+  }
+  return { type: 'MultiPolygon', coordinates: nearby };
+}
+
+const WHOLE_CITY_ADDR_TYPES = new Set([
+  'city',
+  'municipality',
+  'province',
+  'prefecture',
+  'metropolis',
+  'state',
+  'region',
+]);
+
 export class EnrichmentService {
   private fetchFn: typeof fetch;
   private weatherCache = new Map<string, WeatherInfo | null>();
   private geoCache = new Map<string, ReverseGeoResult | null>();
   private searchCache = new Map<string, PlaceSearchResult[]>();
+  private boundaryCache = new Map<string, CityBoundaryGeometry>();
+  private lastNominatimAt = 0;
 
   constructor(fetchFn: typeof fetch = globalThis.fetch) {
     this.fetchFn = fetchFn;
+  }
+
+  private async politeNominatimFetch(url: string): Promise<Response | null> {
+    if (this.fetchFn === globalThis.fetch) {
+      const elapsed = Date.now() - this.lastNominatimAt;
+      if (elapsed < 1050) {
+        await new Promise((r) => setTimeout(r, 1050 - elapsed));
+      }
+      this.lastNominatimAt = Date.now();
+    }
+    try {
+      const res = await this.fetchFn(url, {
+        headers: {
+          'User-Agent': 'RoamLogApp/1.0 (https://github.com/kenn079/roamlog)',
+          'Accept-Language': 'zh-TW,zh;q=0.9,en;q=0.8',
+        },
+      });
+      if (!res || !res.ok) return null;
+      return res;
+    } catch {
+      return null;
+    }
+  }
+
+  async fetchCityBoundary(
+    coords: Coordinates,
+    cityName: string = '',
+    countryCode: string = ''
+  ): Promise<{ geometry: CityBoundaryGeometry | null; label?: string }> {
+    const cacheKey = `${countryCode.trim().toUpperCase()}:${cityName.trim().toLowerCase() || `${coords.lat.toFixed(2)},${coords.lng.toFixed(2)}`}`;
+    if (this.boundaryCache.has(cacheKey)) {
+      return { geometry: this.boundaryCache.get(cacheKey)! };
+    }
+
+    const threshold = 0.004;
+    let bestGeom: CityBoundaryGeometry | null = null;
+    let bestLabel: string | undefined;
+
+    // 1. Reverse geocode at zoom=8 (city/prefecture level: 臺北市, 東京都, 京都府, 巴黎)
+    const rev8Url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=8&polygon_geojson=1&polygon_threshold=${threshold}&accept-language=zh-TW,zh,en`;
+    const rev8Res = await this.politeNominatimFetch(rev8Url);
+    if (rev8Res) {
+      try {
+        const d8 = (await rev8Res.json()) as {
+          addresstype?: string;
+          display_name?: string;
+          geojson?: unknown;
+        };
+        if (d8 && isPolygonGeometry(d8.geojson)) {
+          bestGeom = pruneDistantIslands(d8.geojson, coords);
+          bestLabel = d8.display_name;
+          if (d8.addresstype && WHOLE_CITY_ADDR_TYPES.has(d8.addresstype)) {
+            this.boundaryCache.set(cacheKey, bestGeom);
+            return { geometry: bestGeom, label: bestLabel };
+          }
+        }
+      } catch {
+        // ignore parse error
+      }
+    }
+
+    // 2. If zoom=8 returned a small town/county/village (e.g., rural CN/PH), step up to zoom=6 (prefecture city / province)
+    const rev6Url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=6&polygon_geojson=1&polygon_threshold=${threshold}&accept-language=zh-TW,zh,en`;
+    const rev6Res = await this.politeNominatimFetch(rev6Url);
+    if (rev6Res) {
+      try {
+        const d6 = (await rev6Res.json()) as {
+          display_name?: string;
+          geojson?: unknown;
+        };
+        if (d6 && isPolygonGeometry(d6.geojson)) {
+          bestGeom = pruneDistantIslands(d6.geojson, coords);
+          bestLabel = d6.display_name;
+          this.boundaryCache.set(cacheKey, bestGeom);
+          return { geometry: bestGeom, label: bestLabel };
+        }
+      } catch {
+        // ignore parse error
+      }
+    }
+
+    if (bestGeom) {
+      this.boundaryCache.set(cacheKey, bestGeom);
+      return { geometry: bestGeom, label: bestLabel };
+    }
+
+    // 3. Final fallback: search by cityName + countryCode
+    const q = cityName.trim();
+    if (q) {
+      const ccParam = /^[A-Za-z]{2}$/.test(countryCode.trim())
+        ? `&countrycodes=${encodeURIComponent(countryCode.trim().toLowerCase())}`
+        : '';
+      const searchUrl = `https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&polygon_threshold=${threshold}&limit=4&accept-language=zh-TW,zh,en${ccParam}&q=${encodeURIComponent(q)}`;
+      const sRes = await this.politeNominatimFetch(searchUrl);
+      if (sRes) {
+        try {
+          const items = (await sRes.json()) as Array<{
+            display_name?: string;
+            geojson?: unknown;
+          }>;
+          const hit = Array.isArray(items) ? items.find((it) => isPolygonGeometry(it.geojson)) : null;
+          if (hit && isPolygonGeometry(hit.geojson)) {
+            const pruned = pruneDistantIslands(hit.geojson, coords);
+            this.boundaryCache.set(cacheKey, pruned);
+            return { geometry: pruned, label: hit.display_name };
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    return { geometry: null };
   }
 
   async fetchWeatherForVisit(coords: Coordinates, visitedAt: string): Promise<WeatherInfo | null> {

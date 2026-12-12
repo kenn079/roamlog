@@ -8,6 +8,12 @@ import type { Coordinates, Footprint, IlluminationMode, Wish, Trail } from '../.
 import { generateFogMaskGeoJSON, getFogLayerStyle, generateFlightArcsGeoJSON, generateTrailsGeoJSON } from './FogLayer';
 import { extractFlightArcsFromFootprints } from '../lib/flightArcs';
 import { clusterFootprints, getClusterSignature } from '../lib/markerClusters';
+import {
+  fetchCityBoundary,
+  getCachedCityBoundaries,
+  getCityBoundaryKey,
+  type CityBoundaryGeometry,
+} from '../lib/cityBoundaries';
 
 export interface WorldMapViewProps {
   footprints: Footprint[];
@@ -60,7 +66,7 @@ export function groupFootprintsByCity(footprints: Footprint[]): VisitedCityGroup
   >();
 
   for (const fp of footprints) {
-    const rawName = (fp.cityName || fp.countryName || fp.title || '').trim();
+    const rawName = (fp.cityName || fp.countryName || fp.title || '').split(';')[0].trim();
     if (!rawName) continue;
     const key = `${(fp.countryCode || '').toUpperCase()}:${rawName.toLowerCase()}`;
     const existing = map.get(key);
@@ -91,26 +97,52 @@ export function groupFootprintsByCity(footprints: Footprint[]): VisitedCityGroup
   return results;
 }
 
-export function buildCitiesGeoJson(cities: VisitedCityGroup[]) {
+export function buildCitiesGeoJson(
+  cities: VisitedCityGroup[],
+  cityBoundaries?: Record<string, CityBoundaryGeometry>,
+  options?: { fallbackToCircle?: boolean }
+) {
+  const fallbackToCircle = options?.fallbackToCircle ?? true;
   const features: any[] = [];
   for (const c of cities) {
-    features.push({
-      type: 'Feature',
-      properties: {
-        type: 'polygon',
-        cityName: c.name,
-        countryCode: c.countryCode,
-        count: c.footprintCount,
-      },
-      geometry: {
-        type: 'Polygon',
-        coordinates: [createGeoCircle(c.center, 25)],
-      },
-    });
+    const key = getCityBoundaryKey(c.name, c.countryCode);
+    const boundaryGeom = cityBoundaries?.[key];
+    const hasBoundary = Boolean(boundaryGeom);
+
+    if (boundaryGeom) {
+      features.push({
+        type: 'Feature',
+        properties: {
+          type: 'polygon',
+          hasBoundary: true,
+          cityName: c.name,
+          countryCode: c.countryCode,
+          count: c.footprintCount,
+        },
+        geometry: boundaryGeom,
+      });
+    } else if (fallbackToCircle) {
+      features.push({
+        type: 'Feature',
+        properties: {
+          type: 'polygon',
+          hasBoundary: false,
+          cityName: c.name,
+          countryCode: c.countryCode,
+          count: c.footprintCount,
+        },
+        geometry: {
+          type: 'Polygon',
+          coordinates: [createGeoCircle(c.center, 25)],
+        },
+      });
+    }
+
     features.push({
       type: 'Feature',
       properties: {
         type: 'point',
+        hasBoundary,
         cityName: c.name,
         countryCode: c.countryCode,
         count: c.footprintCount,
@@ -311,6 +343,11 @@ export function WorldMapView({
 
   const [mapReady, setMapReady] = useState(false);
   const [webglError, setWebglError] = useState(false);
+  const [cityBoundaries, setCityBoundaries] = useState<Record<string, CityBoundaryGeometry>>(() =>
+    getCachedCityBoundaries()
+  );
+  const cityBoundariesRef = useRef(cityBoundaries);
+  cityBoundariesRef.current = cityBoundaries;
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -426,7 +463,9 @@ export function WorldMapView({
           const fogStyle = getFogLayerStyle(theme || 'light');
           map.addSource('fog-mask', {
             type: 'geojson',
-            data: generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any,
+            data: generateFogMaskGeoJSON(fogFootprints ?? footprints, trails, {
+              cityBoundaries: cityBoundariesRef.current,
+            }) as any,
           });
           map.addLayer({
             id: 'fog-mask-fill',
@@ -483,8 +522,12 @@ export function WorldMapView({
             filter: ['in', 'iso_a2', ...initialCodes],
           });
 
-          // ── 3. Visited Cities Illumination Layer (Renders ABOVE the fog mask) ──
-          const initialCitiesGeoJson = buildCitiesGeoJson(groupFootprintsByCity(footprints));
+          // ── 3. Visited Cities Illumination Layer (Full Administrative Boundaries, ABOVE fog mask) ──
+          const initialCitiesGeoJson = buildCitiesGeoJson(
+            groupFootprintsByCity(footprints),
+            cityBoundariesRef.current,
+            { fallbackToCircle: false }
+          );
           map.addSource('visited-cities', {
             type: 'geojson',
             data: initialCitiesGeoJson as any,
@@ -494,7 +537,7 @@ export function WorldMapView({
             id: 'visited-cities-glow',
             type: 'circle',
             source: 'visited-cities',
-            filter: ['==', 'type', 'point'],
+            filter: ['all', ['==', 'type', 'point'], ['!=', 'hasBoundary', true]],
             layout: {
               visibility: illuminationMode === 'city' ? 'visible' : 'none',
             },
@@ -504,17 +547,15 @@ export function WorldMapView({
                 ['linear'],
                 ['zoom'],
                 1,
-                14,
-                3,
-                24,
                 6,
-                45,
+                5,
                 10,
-                80,
+                10,
+                16,
               ],
-              'circle-color': theme === 'dark' ? '#fbbf24' : '#ea580c',
-              'circle-opacity': 0.42,
-              'circle-blur': 0.6,
+              'circle-color': theme === 'dark' ? '#fbbf24' : '#f97316',
+              'circle-opacity': 0.35,
+              'circle-blur': 0.5,
             },
           });
 
@@ -527,8 +568,26 @@ export function WorldMapView({
               visibility: illuminationMode === 'city' ? 'visible' : 'none',
             },
             paint: {
-              'fill-color': theme === 'dark' ? '#fbbf24' : '#ea580c',
-              'fill-opacity': 0.35,
+              'fill-color': theme === 'dark' ? '#f59e0b' : '#f97316',
+              'fill-opacity': theme === 'dark' ? 0.17 : 0.2,
+            },
+          });
+
+          map.addLayer({
+            id: 'visited-cities-outline-glow',
+            type: 'line',
+            source: 'visited-cities',
+            filter: ['==', 'type', 'polygon'],
+            layout: {
+              visibility: illuminationMode === 'city' ? 'visible' : 'none',
+              'line-join': 'round',
+              'line-cap': 'round',
+            },
+            paint: {
+              'line-color': theme === 'dark' ? '#f59e0b' : '#f97316',
+              'line-width': 7,
+              'line-blur': 5,
+              'line-opacity': theme === 'dark' ? 0.45 : 0.35,
             },
           });
 
@@ -539,11 +598,13 @@ export function WorldMapView({
             filter: ['==', 'type', 'polygon'],
             layout: {
               visibility: illuminationMode === 'city' ? 'visible' : 'none',
+              'line-join': 'round',
+              'line-cap': 'round',
             },
             paint: {
-              'line-color': theme === 'dark' ? '#f59e0b' : '#c2410c',
-              'line-width': 2,
-              'line-dasharray': [3, 2],
+              'line-color': theme === 'dark' ? '#fcd34d' : '#ea580c',
+              'line-width': 1.15,
+              'line-opacity': theme === 'dark' ? 0.85 : 0.78,
             },
           });
 
@@ -552,10 +613,11 @@ export function WorldMapView({
             type: 'symbol',
             source: 'visited-cities',
             filter: ['==', 'type', 'point'],
+            minzoom: 5.5,
             layout: {
               visibility: illuminationMode === 'city' ? 'visible' : 'none',
               'text-field': ['get', 'cityName'],
-              'text-size': 11,
+              'text-size': 10.5,
               'text-offset': [0, 1.8],
               'text-anchor': 'top',
               'text-allow-overlap': false,
@@ -716,21 +778,43 @@ export function WorldMapView({
         map.setPaintProperty(
           'visited-cities-glow',
           'circle-color',
-          theme === 'dark' ? '#fbbf24' : '#ea580c'
+          theme === 'dark' ? '#fbbf24' : '#f97316'
         );
       }
       if (map.getLayer('visited-cities-fill')) {
         map.setPaintProperty(
           'visited-cities-fill',
           'fill-color',
-          theme === 'dark' ? '#fbbf24' : '#ea580c'
+          theme === 'dark' ? '#f59e0b' : '#f97316'
+        );
+        map.setPaintProperty(
+          'visited-cities-fill',
+          'fill-opacity',
+          theme === 'dark' ? 0.17 : 0.2
+        );
+      }
+      if (map.getLayer('visited-cities-outline-glow')) {
+        map.setPaintProperty(
+          'visited-cities-outline-glow',
+          'line-color',
+          theme === 'dark' ? '#f59e0b' : '#f97316'
+        );
+        map.setPaintProperty(
+          'visited-cities-outline-glow',
+          'line-opacity',
+          theme === 'dark' ? 0.45 : 0.35
         );
       }
       if (map.getLayer('visited-cities-outline')) {
         map.setPaintProperty(
           'visited-cities-outline',
           'line-color',
-          theme === 'dark' ? '#f59e0b' : '#c2410c'
+          theme === 'dark' ? '#fcd34d' : '#ea580c'
+        );
+        map.setPaintProperty(
+          'visited-cities-outline',
+          'line-opacity',
+          theme === 'dark' ? 0.85 : 0.78
         );
       }
       if (map.getLayer('visited-cities-label')) {
@@ -791,6 +875,13 @@ export function WorldMapView({
           showCity ? 'visible' : 'none'
         );
       }
+      if (map.getLayer('visited-cities-outline-glow')) {
+        map.setLayoutProperty(
+          'visited-cities-outline-glow',
+          'visibility',
+          showCity ? 'visible' : 'none'
+        );
+      }
       if (map.getLayer('visited-cities-outline')) {
         map.setLayoutProperty(
           'visited-cities-outline',
@@ -810,7 +901,43 @@ export function WorldMapView({
     }
   }, [illuminationMode, mapReady]);
 
-  // Update visited cities GeoJSON source when footprints change
+  // Fetch real administrative boundary polygons for visited cities (cached in localStorage)
+  useEffect(() => {
+    const isMockedMap = Boolean((maplibregl.Map as unknown as { mock?: unknown })?.mock);
+    if (isMockedMap || webglError || typeof fetch !== 'function') return;
+
+    const allCities = groupFootprintsByCity([...(fogFootprints ?? []), ...footprints]);
+    const uncached = allCities.filter((c) => {
+      const key = getCityBoundaryKey(c.name, c.countryCode);
+      return !cityBoundariesRef.current[key];
+    });
+    if (uncached.length === 0) return;
+
+    let cancelled = false;
+
+    (async () => {
+      for (let i = 0; i < uncached.length; i++) {
+        if (cancelled) return;
+        const c = uncached[i];
+        const key = getCityBoundaryKey(c.name, c.countryCode);
+        const geom = await fetchCityBoundary({
+          key,
+          name: c.name,
+          countryCode: c.countryCode,
+          center: c.center,
+        });
+        if (!cancelled && geom) {
+          setCityBoundaries((prev) => (prev[key] ? prev : { ...prev, [key]: geom }));
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [footprints, fogFootprints, webglError]);
+
+  // Update visited cities GeoJSON source when footprints or loaded city boundaries change
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -818,11 +945,13 @@ export function WorldMapView({
       const src = map.getSource('visited-cities') as maplibregl.GeoJSONSource | undefined;
       if (!src) return;
       const cityGroups = groupFootprintsByCity(footprints);
-      src.setData(buildCitiesGeoJson(cityGroups) as any);
+      src.setData(
+        buildCitiesGeoJson(cityGroups, cityBoundaries, { fallbackToCircle: false }) as any
+      );
     } catch {
       // Ignore data update error
     }
-  }, [footprints, mapReady]);
+  }, [footprints, cityBoundaries, mapReady]);
 
   // Update illuminated country codes filter
   useEffect(() => {
@@ -926,12 +1055,16 @@ export function WorldMapView({
 
       const fogSrc = map.getSource('fog-mask') as maplibregl.GeoJSONSource | undefined;
       if (fogSrc?.setData) {
-        fogSrc.setData(generateFogMaskGeoJSON(fogFootprints ?? footprints, trails) as any);
+        fogSrc.setData(
+          generateFogMaskGeoJSON(fogFootprints ?? footprints, trails, {
+            cityBoundaries,
+          }) as any
+        );
       }
     } catch {
       // Ignore update errors before style ready
     }
-  }, [footprints, fogFootprints, trails, mapReady]);
+  }, [footprints, fogFootprints, trails, cityBoundaries, mapReady]);
 
   // Update Polaroid markers dynamically based on map zoom (auto-cluster overlapping/nearby pins)
   useEffect(() => {

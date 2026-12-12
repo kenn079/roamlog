@@ -464,14 +464,14 @@ export function PolaroidModal({
               <button
                 type="button"
                 aria-label="編輯足跡"
+                title="編輯足跡"
                 onClick={() => {
                   resetDraftFromFootprint(activeFootprint);
                   setEditing(true);
                 }}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-accent bg-accent/12 hover:bg-accent/20 transition cursor-pointer"
+                className="p-1.5 rounded-full text-accent bg-accent/12 hover:bg-accent/20 transition cursor-pointer"
               >
-                <Pencil className="w-3 h-3" />
-                <span>編輯</span>
+                <Pencil className="w-3.5 h-3.5" />
               </button>
             )}
 
@@ -479,11 +479,11 @@ export function PolaroidModal({
               <button
                 type="button"
                 aria-label="刪除足跡"
+                title="刪除足跡"
                 onClick={() => setConfirmingDelete(true)}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold text-danger bg-danger/10 hover:bg-danger/20 transition cursor-pointer"
+                className="p-1.5 rounded-full text-danger bg-danger/10 hover:bg-danger/20 transition cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>刪除</span>
               </button>
             )}
 
@@ -932,34 +932,16 @@ export function PolaroidModal({
               </p>
             )}
 
-            {/* Trip Link Badge / Quick Add to Trip */}
-            {(linkedTrip || (trips.length > 0 && onUpdate)) && (
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                {linkedTrip ? (
-                  <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-moss/12 border border-moss/25 text-xs font-semibold text-moss">
-                    <Tent className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate max-w-[200px]">
-                      {linkedTrip.title}
-                      {linkedTripDay ? ` · Day ${linkedTripDay.dayNumber}` : ''}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="text-[11px] text-paper-ink/55">尚未歸屬旅程</span>
-                )}
-
-                {onUpdate && trips.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      resetDraftFromFootprint(activeFootprint);
-                      setEditing(true);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent/12 hover:bg-accent/20 text-accent transition cursor-pointer"
-                  >
-                    <Tent className="w-3 h-3" />
-                    <span>{linkedTrip ? '變更旅程' : '＋加入旅程'}</span>
-                  </button>
-                )}
+            {/* Trip Link Badge */}
+            {linkedTrip && (
+              <div className="flex items-center gap-2 flex-wrap">
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-moss/12 border border-moss/25 text-xs font-semibold text-moss">
+                  <Tent className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate max-w-[200px]">
+                    {linkedTrip.title}
+                    {linkedTripDay ? ` · Day ${linkedTripDay.dayNumber}` : ''}
+                  </span>
+                </div>
               </div>
             )}
 

@@ -1,4 +1,9 @@
 import type { Footprint, Trail, FlightArc } from '../../shared/types';
+import {
+  extractCityOuterRings,
+  getFootprintCityKey,
+  type CityBoundaryGeometry,
+} from '../lib/cityBoundaries';
 
 export interface FogStyle {
   fillColor: string;
@@ -86,10 +91,15 @@ function createTrailBufferHole(points: { lat: number; lng: number }[], bufferKm 
 export function generateFogMaskGeoJSON(
   footprints: Footprint[],
   trails: Trail[],
-  options?: { footprintRadiusKm?: number; trailBufferKm?: number }
+  options?: {
+    footprintRadiusKm?: number;
+    trailBufferKm?: number;
+    cityBoundaries?: Record<string, CityBoundaryGeometry>;
+  }
 ): GeoJSON.FeatureCollection {
   const radius = options?.footprintRadiusKm ?? 25;
   const trailBuffer = options?.trailBufferKm ?? 3;
+  const cityBoundaries = options?.cityBoundaries;
 
   // Huge outer polygon covering the world
   const outerWorldRing: [number, number][] = [
@@ -101,13 +111,30 @@ export function generateFogMaskGeoJSON(
   ];
 
   const holes: [number, number][][] = [];
+  const matchedCityGeoms: CityBoundaryGeometry[] = [];
+  const seenCityKeys = new Set<string>();
 
-  // Footprints circular holes
+  // Footprints: use full city administrative boundary polygons when available; fall back to circle only if boundary not yet loaded
   for (const fp of footprints) {
-    if (fp.coordinates && Number.isFinite(fp.coordinates.lat) && Number.isFinite(fp.coordinates.lng)) {
-      const circle = createCircleHoleCoordinates(fp.coordinates.lng, fp.coordinates.lat, radius, 18);
-      holes.push(circle);
+    if (!fp.coordinates || !Number.isFinite(fp.coordinates.lat) || !Number.isFinite(fp.coordinates.lng)) {
+      continue;
     }
+    const cityKey = cityBoundaries ? getFootprintCityKey(fp) : null;
+    const cityGeom = cityKey && cityBoundaries ? cityBoundaries[cityKey] : undefined;
+    if (cityKey && cityGeom) {
+      if (!seenCityKeys.has(cityKey)) {
+        seenCityKeys.add(cityKey);
+        matchedCityGeoms.push(cityGeom);
+      }
+      continue;
+    }
+    const circle = createCircleHoleCoordinates(fp.coordinates.lng, fp.coordinates.lat, radius, 18);
+    holes.push(circle);
+  }
+
+  if (matchedCityGeoms.length > 0) {
+    const cityRings = extractCityOuterRings(matchedCityGeoms);
+    holes.push(...cityRings);
   }
 
   // Trails corridor holes

@@ -117,7 +117,7 @@ export function TentMark({ className = '' }: { className?: string }): React.Reac
   );
 }
 
-/** A tiny geometric scene for empty states. */
+/** Minimalist open travel-journal & route-pin illustration for empty states. */
 export function EmptyCamp({
   message,
   className = '',
@@ -126,12 +126,56 @@ export function EmptyCamp({
   className?: string;
 }): React.ReactElement {
   return (
-    <div className={`flex flex-col items-center justify-center text-center gap-3 ${className}`}>
-      <svg viewBox="0 0 120 64" aria-hidden="true" className="w-28 h-auto">
-        <circle cx="92" cy="18" r="9" fill="var(--sun)" />
-        <polygon points="0,64 34,22 68,64" fill="var(--moss-soft)" />
-        <polygon points="40,64 72,30 104,64" fill="var(--moss)" />
-        <polygon points="18,64 32,44 46,64" fill="var(--accent)" />
+    <div className={`flex flex-col items-center justify-center text-center gap-3.5 py-2 ${className}`}>
+      <svg
+        viewBox="0 0 140 96"
+        fill="none"
+        aria-hidden="true"
+        className="w-32 sm:w-36 h-auto select-none"
+      >
+        {/* Soft subtle backdrop circle */}
+        <circle cx="70" cy="50" r="38" fill="var(--surface-2)" />
+
+        {/* Clean open travel journal */}
+        <path
+          d="M28 40 C28 37.8 29.8 36 32 36 H64 C67.3 36 70 38.7 70 42 V78 C70 75.5 67.5 74 64 74 H32 C29.8 74 28 72.2 28 70 Z"
+          fill="var(--paper)"
+          stroke="var(--ink-faint)"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M112 40 C112 37.8 110.2 36 108 36 H76 C72.7 36 70 38.7 70 42 V78 C70 75.5 72.5 74 76 74 H108 C110.2 74 112 72.2 112 70 Z"
+          fill="var(--paper)"
+          stroke="var(--ink-faint)"
+          strokeWidth="1.6"
+          strokeLinejoin="round"
+        />
+
+        {/* Minimal lines on right page */}
+        <line x1="80" y1="49" x2="101" y2="49" stroke="var(--line)" strokeWidth="2.2" strokeLinecap="round" />
+        <line x1="80" y1="57" x2="96" y2="57" stroke="var(--line)" strokeWidth="2.2" strokeLinecap="round" />
+
+        {/* Minimal dotted travel path on left page rising to a single map pin */}
+        <path
+          d="M41 64 C47 54, 57 56, 61 46"
+          stroke="var(--moss)"
+          strokeWidth="1.8"
+          strokeDasharray="3 3.5"
+          strokeLinecap="round"
+        />
+        <circle cx="41" cy="64" r="2.6" fill="var(--moss)" />
+
+        {/* Single clean accent map pin */}
+        <path
+          d="M70 15 C64.8 15 60.5 19.2 60.5 24.4 C60.5 31.2 70 39 70 39 C70 39 79.5 31.2 79.5 24.4 C79.5 19.2 75.2 15 70 15 Z"
+          fill="var(--accent)"
+          fillOpacity="0.16"
+          stroke="var(--accent)"
+          strokeWidth="1.8"
+          strokeLinejoin="round"
+        />
+        <circle cx="70" cy="24.2" r="3" fill="var(--accent)" />
       </svg>
       <p className="text-sm text-ink-soft max-w-md leading-relaxed">{message}</p>
     </div>

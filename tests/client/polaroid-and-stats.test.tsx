@@ -377,7 +377,14 @@ describe('StatsBar & PolaroidModal', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: /＋加入旅程/i }));
+    // Edit and delete buttons are icon-only (no visible text labels) and trip change button is removed
+    const editBtn = screen.getByRole('button', { name: /編輯足跡/i });
+    const deleteBtn = screen.getByRole('button', { name: /刪除足跡/i });
+    expect(editBtn.textContent?.trim()).toBe('');
+    expect(deleteBtn.textContent?.trim()).toBe('');
+    expect(screen.queryByRole('button', { name: /＋加入旅程|變更旅程/i })).not.toBeInTheDocument();
+
+    fireEvent.click(editBtn);
     fireEvent.change(screen.getByLabelText('選擇歸屬旅程'), { target: { value: 'trip-kyoto' } });
     fireEvent.change(screen.getByLabelText('選擇旅程天數'), { target: { value: 'day-2' } });
     fireEvent.click(screen.getByRole('button', { name: /儲存變更/i }));
