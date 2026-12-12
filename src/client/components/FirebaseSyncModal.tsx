@@ -69,7 +69,7 @@ export function FirebaseSyncModal({
     <div className="p-3.5 rounded-xl bg-accent/10 border border-accent/30 text-xs text-accent space-y-2 text-left animate-in fade-in duration-150">
       <div className="flex items-start gap-1.5 font-bold">
         <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-accent" />
-        <span>{syncErrorMessage}</span>
+        <span className="min-w-0 break-words">{syncErrorMessage}</span>
       </div>
       {isUnauthorizedDomain && (
         <div className="text-[11px] text-ink-soft space-y-1.5 pl-5 pt-1 border-t border-accent/20">

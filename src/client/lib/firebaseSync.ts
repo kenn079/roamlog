@@ -226,6 +226,25 @@ export async function fetchRemoteFirebaseData(uid: string): Promise<BackupPayloa
 }
 
 /**
+ * Recursively remove `undefined` fields because Cloud Firestore rejects `undefined` values in WriteBatch.set().
+ */
+export function stripUndefined<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value.map((item) => stripUndefined(item)) as unknown as T;
+  }
+  if (value !== null && typeof value === 'object') {
+    const clean: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v !== undefined) {
+        clean[k] = stripUndefined(v);
+      }
+    }
+    return clean as T;
+  }
+  return value;
+}
+
+/**
  * Upload local backup payload to user's Cloud Firestore subcollections using batched writes
  */
 export async function uploadToFirebase(uid: string, payload: BackupPayload): Promise<void> {
@@ -236,7 +255,7 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
   let opCount = 0;
 
   async function addBatchOp(ref: any, data: any) {
-    currentBatch.set(ref, data, { merge: true });
+    currentBatch.set(ref, stripUndefined(data), { merge: true });
     opCount++;
     if (opCount >= 400) {
       await currentBatch.commit();

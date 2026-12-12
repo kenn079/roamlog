@@ -391,7 +391,6 @@ export const api = {
                 tripDayId: targetDay.id,
                 title: updated.title,
                 sortOrder: targetDay.items.length,
-                plannedTime: undefined,
                 coordinates: updated.coordinates,
                 note: updated.note,
                 footprintId: updated.id,
