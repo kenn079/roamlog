@@ -29,6 +29,7 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import { getFirebaseConfig } from './firebaseConfig';
+import { compressImage } from './image';
 import type { BackupPayload, Companion, Footprint, Trip, Wish, Trail } from '../../shared/types';
 
 let appInstance: FirebaseApp | null = null;
@@ -257,6 +258,70 @@ export function stripUndefined<T>(value: T): T {
   return value;
 }
 
+const FIRESTORE_SAFE_DOC_BYTES = 850_000;
+
+function estimateDocBytes(obj: unknown): number {
+  const json = JSON.stringify(obj);
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(json).length;
+  }
+  return json.length * 2;
+}
+
+/**
+ * Ensures a Footprint document stays safely below Firestore's 1 MiB per-document limit
+ * by progressively re-compressing inline base64 photos only when the document exceeds 850 KB.
+ */
+export async function fitFootprintForFirestore(fp: Footprint): Promise<Footprint> {
+  if (!fp.photos?.length || estimateDocBytes(fp) <= FIRESTORE_SAFE_DOC_BYTES) {
+    return fp;
+  }
+
+  const tiers: Array<{ maxDim: number; quality: number }> = [
+    { maxDim: 1024, quality: 0.72 },
+    { maxDim: 800, quality: 0.62 },
+    { maxDim: 640, quality: 0.52 },
+    { maxDim: 480, quality: 0.45 },
+    { maxDim: 360, quality: 0.4 },
+  ];
+
+  let current: Footprint = fp;
+  for (const tier of tiers) {
+    const nextPhotos = await Promise.all(
+      current.photos.map(async (p) => {
+        if (!p.url?.startsWith('data:image/')) return p;
+        try {
+          const shrunk = await compressImage(p.url, {
+            maxWidth: tier.maxDim,
+            maxHeight: tier.maxDim,
+            quality: tier.quality,
+            mimeType: 'image/jpeg',
+          });
+          return shrunk && shrunk.length < p.url.length ? { ...p, url: shrunk } : p;
+        } catch {
+          return p;
+        }
+      })
+    );
+    current = { ...current, photos: nextPhotos };
+    if (estimateDocBytes(current) <= FIRESTORE_SAFE_DOC_BYTES) {
+      return current;
+    }
+  }
+
+  // Last-resort guard: keep as many photos as fit under the 850 KB cap rather than failing the whole sync batch
+  const keptPhotos = [];
+  let candidate: Footprint = { ...current, photos: [] };
+  for (const p of current.photos) {
+    const trial: Footprint = { ...candidate, photos: [...keptPhotos, p] };
+    if (estimateDocBytes(trial) <= FIRESTORE_SAFE_DOC_BYTES) {
+      keptPhotos.push(p);
+      candidate = trial;
+    }
+  }
+  return candidate;
+}
+
 /**
  * Strip embedded `item.footprint` objects (which duplicate base64 photos) before writing a Trip doc
  * to Cloud Firestore, keeping each Trip doc well under Firestore's 1 MiB per-document limit.
@@ -273,6 +338,32 @@ export function dehydrateTripForSync(trip: Trip): Trip {
       })),
     })),
   };
+}
+
+async function fitTripForFirestore(trip: Trip): Promise<Trip> {
+  const clean = dehydrateTripForSync(trip);
+  if (
+    !clean.coverPhoto ||
+    !clean.coverPhoto.startsWith('data:image/') ||
+    estimateDocBytes(clean) <= FIRESTORE_SAFE_DOC_BYTES
+  ) {
+    return clean;
+  }
+  try {
+    const shrunk = await compressImage(clean.coverPhoto, {
+      maxWidth: 800,
+      maxHeight: 800,
+      quality: 0.6,
+      mimeType: 'image/jpeg',
+    });
+    const next = { ...clean, coverPhoto: shrunk };
+    if (estimateDocBytes(next) <= FIRESTORE_SAFE_DOC_BYTES) {
+      return next;
+    }
+  } catch {
+    // ignore
+  }
+  return { ...clean, coverPhoto: null };
 }
 
 /**
@@ -295,10 +386,11 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
     }
   }
 
-  // 1. Footprints
+  // 1. Footprints (auto-fit under Firestore's 1 MiB per-document limit)
   for (const fp of payload.footprints || []) {
     const ref = doc(db, 'users', uid, 'footprints', fp.id);
-    await addBatchOp(ref, fp);
+    const safeFp = await fitFootprintForFirestore(fp);
+    await addBatchOp(ref, safeFp);
   }
 
   // 2. Wishes
@@ -310,7 +402,8 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
   // 3. Trips (dehydrated so embedded footprint photos never push a Trip doc over Firestore's 1 MiB limit)
   for (const t of payload.trips || []) {
     const ref = doc(db, 'users', uid, 'trips', t.id);
-    await addBatchOp(ref, dehydrateTripForSync(t));
+    const safeTrip = await fitTripForFirestore(t);
+    await addBatchOp(ref, safeTrip);
   }
 
   // 4. Companions
