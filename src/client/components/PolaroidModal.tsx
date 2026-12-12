@@ -226,7 +226,11 @@ export function PolaroidModal({
   const currentPhotoKey = currentPhoto ? currentPhoto.id || currentPhoto.url : null;
   const currentPhotoMetrics: PhotoFrameMetrics =
     (currentPhotoKey && photoMetricsMap[currentPhotoKey]) || DEFAULT_PHOTO_FRAME_METRICS;
-  const isPortraitPhoto = !editing && Boolean(currentPhoto) && currentPhotoMetrics.orientation === 'portrait';
+  const isCompactWidthPhoto =
+    !editing &&
+    Boolean(currentPhoto) &&
+    (currentPhotoMetrics.orientation === 'portrait' ||
+      currentPhotoMetrics.orientation === 'square');
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
@@ -365,7 +369,7 @@ export function PolaroidModal({
       <div
         data-testid="polaroid-modal-wrapper"
         className={`relative w-full my-6 flex flex-col items-center transition-[max-width] duration-200 ease-out ${
-          isPortraitPhoto ? 'max-w-sm' : 'max-w-md'
+          isCompactWidthPhoto ? 'max-w-sm' : 'max-w-md'
         }`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -535,58 +539,39 @@ export function PolaroidModal({
           </div>
         </div>
 
-        {/* Polaroid Photo Area (adapts to portrait / square / landscape without harsh cropping) */}
+        {/* Polaroid Photo Area (3 fixed classic film formats: portrait 3:4, square 1:1, landscape 4:3) */}
         <div
           data-testid="polaroid-photo-frame"
           data-orientation={currentPhoto ? currentPhotoMetrics.orientation : 'landscape'}
           style={{
             aspectRatio: String(
-              editing || !currentPhoto ? 4 / 3 : currentPhotoMetrics.clampedRatio
+              editing || !currentPhoto ? 4 / 3 : currentPhotoMetrics.frameRatio
             ),
           }}
           className={`relative w-full bg-surface-2 rounded-xs overflow-hidden shadow-inner mb-4 flex items-center justify-center transition-[aspect-ratio] duration-200 ease-out ${
-            editing ? 'max-h-52' : 'max-h-[58dvh]'
+            editing ? 'max-h-52' : 'max-h-[56dvh]'
           }`}
         >
           {currentPhoto ? (
-            <>
-              {currentPhotoMetrics.needsContainBackdrop && !editing && (
-                <img
-                  data-testid="polaroid-photo-backdrop"
-                  aria-hidden="true"
-                  src={currentPhoto.url}
-                  alt=""
-                  className="pointer-events-none absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-45"
-                />
-              )}
-              <img
-                src={currentPhoto.url}
-                alt={activeFootprint.title}
-                onLoad={(e) => {
-                  const key = currentPhoto.id || currentPhoto.url;
-                  const nextMetrics = classifyPhotoAspectRatio(
-                    e.currentTarget.naturalWidth,
-                    e.currentTarget.naturalHeight
-                  );
-                  setPhotoMetricsMap((prev) => {
-                    const existing = prev[key];
-                    if (
-                      existing &&
-                      existing.clampedRatio === nextMetrics.clampedRatio &&
-                      existing.needsContainBackdrop === nextMetrics.needsContainBackdrop
-                    ) {
-                      return prev;
-                    }
-                    return { ...prev, [key]: nextMetrics };
-                  });
-                }}
-                className={
-                  currentPhotoMetrics.needsContainBackdrop && !editing
-                    ? 'relative z-10 w-full h-full object-contain'
-                    : 'relative z-10 w-full h-full object-cover'
-                }
-              />
-            </>
+            <img
+              src={currentPhoto.url}
+              alt={activeFootprint.title}
+              onLoad={(e) => {
+                const key = currentPhoto.id || currentPhoto.url;
+                const nextMetrics = classifyPhotoAspectRatio(
+                  e.currentTarget.naturalWidth,
+                  e.currentTarget.naturalHeight
+                );
+                setPhotoMetricsMap((prev) => {
+                  const existing = prev[key];
+                  if (existing && existing.orientation === nextMetrics.orientation) {
+                    return prev;
+                  }
+                  return { ...prev, [key]: nextMetrics };
+                });
+              }}
+              className="w-full h-full object-cover"
+            />
           ) : (
             <div className="flex flex-col items-center justify-center text-ink-soft p-6 text-center">
               <Tent className="w-10 h-10 text-accent mb-2 opacity-85" />

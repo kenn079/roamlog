@@ -5,9 +5,9 @@ import { render, screen, fireEvent } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import {
   classifyPhotoAspectRatio,
-  DEFAULT_POLAROID_RATIO,
-  MIN_POLAROID_RATIO,
-  MAX_POLAROID_RATIO,
+  PORTRAIT_POLAROID_RATIO,
+  SQUARE_POLAROID_RATIO,
+  LANDSCAPE_POLAROID_RATIO,
 } from '../../src/client/lib/photoOrientation';
 import { PolaroidModal } from '../../src/client/components/PolaroidModal';
 import type { Footprint } from '../../src/shared/types';
@@ -18,46 +18,38 @@ function setImageDimensions(img: HTMLImageElement, width: number, height: number
   fireEvent.load(img);
 }
 
-describe('photoOrientation & adaptive PolaroidModal', () => {
-  it('classifies portrait, landscape, square, extreme tall/wide, and unloaded dimensions safely', () => {
-    // 3:4 portrait phone photo
-    const portrait = classifyPhotoAspectRatio(960, 1280);
-    expect(portrait.orientation).toBe('portrait');
-    expect(portrait.clampedRatio).toBeCloseTo(0.75, 3);
-    expect(portrait.needsContainBackdrop).toBe(false);
+describe('photoOrientation & fixed 3-format PolaroidModal', () => {
+  it('snaps any photo to one of three fixed Polaroid ratios (3:4 portrait, 1:1 square, 4:3 landscape)', () => {
+    // 3:4 portrait and ultra-tall 9:21 both snap to fixed 3:4
+    const p1 = classifyPhotoAspectRatio(960, 1280);
+    expect(p1.orientation).toBe('portrait');
+    expect(p1.frameRatio).toBe(PORTRAIT_POLAROID_RATIO);
 
-    // 4:3 landscape
-    const landscape = classifyPhotoAspectRatio(1280, 960);
-    expect(landscape.orientation).toBe('landscape');
-    expect(landscape.clampedRatio).toBeCloseTo(4 / 3, 3);
-    expect(landscape.needsContainBackdrop).toBe(false);
+    const pTall = classifyPhotoAspectRatio(540, 1280);
+    expect(pTall.orientation).toBe('portrait');
+    expect(pTall.frameRatio).toBe(PORTRAIT_POLAROID_RATIO);
 
-    // 1:1 square
-    const square = classifyPhotoAspectRatio(1080, 1080);
-    expect(square.orientation).toBe('square');
-    expect(square.clampedRatio).toBe(1);
-    expect(square.needsContainBackdrop).toBe(false);
+    // 1:1 square snaps to fixed 1:1
+    const sq = classifyPhotoAspectRatio(1080, 1080);
+    expect(sq.orientation).toBe('square');
+    expect(sq.frameRatio).toBe(SQUARE_POLAROID_RATIO);
 
-    // Ultra-tall 9:21
-    const ultraTall = classifyPhotoAspectRatio(540, 1280);
-    expect(ultraTall.orientation).toBe('portrait');
-    expect(ultraTall.clampedRatio).toBe(MIN_POLAROID_RATIO);
-    expect(ultraTall.needsContainBackdrop).toBe(true);
+    // 4:3 and ultra-wide 21:9 both snap to fixed 4:3
+    const l1 = classifyPhotoAspectRatio(1280, 960);
+    expect(l1.orientation).toBe('landscape');
+    expect(l1.frameRatio).toBe(LANDSCAPE_POLAROID_RATIO);
 
-    // Ultra-wide panorama
-    const ultraWide = classifyPhotoAspectRatio(2400, 800);
-    expect(ultraWide.orientation).toBe('landscape');
-    expect(ultraWide.clampedRatio).toBe(MAX_POLAROID_RATIO);
-    expect(ultraWide.needsContainBackdrop).toBe(true);
+    const lWide = classifyPhotoAspectRatio(2400, 800);
+    expect(lWide.orientation).toBe('landscape');
+    expect(lWide.frameRatio).toBe(LANDSCAPE_POLAROID_RATIO);
 
-    // Unloaded / zero dimensions fallback
+    // Unloaded / zero dimensions safely fall back to landscape 4:3
     const fallback = classifyPhotoAspectRatio(0, 0);
     expect(fallback.orientation).toBe('landscape');
-    expect(fallback.clampedRatio).toBeCloseTo(DEFAULT_POLAROID_RATIO, 3);
-    expect(fallback.needsContainBackdrop).toBe(false);
+    expect(fallback.frameRatio).toBe(LANDSCAPE_POLAROID_RATIO);
   });
 
-  it('dynamically adapts PolaroidModal frame when switching between portrait, landscape, and ultra-tall photos', () => {
+  it('switches PolaroidModal cleanly between fixed 3:4 portrait, 1:1 square, and 4:3 landscape frames with object-cover', () => {
     const fp: Footprint = {
       id: 'fp-mixed',
       title: '東京晴空塔',
@@ -67,11 +59,11 @@ describe('photoOrientation & adaptive PolaroidModal', () => {
       cityName: '東京',
       visitedAt: '2026-04-01',
       photos: [
-        { id: 'p-portrait', url: '/uploads/portrait.jpg', caption: '直式晴空塔' },
-        { id: 'p-landscape', url: '/uploads/landscape.jpg', caption: '橫式夜景' },
-        { id: 'p-ultratall', url: '/uploads/ultratall.jpg', caption: '超長直圖' },
+        { id: 'p-portrait', url: '/uploads/portrait.jpg', caption: '超長直照' },
+        { id: 'p-square', url: '/uploads/square.jpg', caption: '方圖' },
+        { id: 'p-landscape', url: '/uploads/landscape.jpg', caption: '寬景橫照' },
       ],
-      note: '不同角度拍的晴空塔',
+      note: '不同比例的照片',
       rating: 5,
       weather: null,
       companions: [],
@@ -86,31 +78,30 @@ describe('photoOrientation & adaptive PolaroidModal', () => {
     const frame = screen.getByTestId('polaroid-photo-frame');
     const modalWrapper = screen.getByTestId('polaroid-modal-wrapper');
 
-    // Photo 1: 3:4 portrait -> portrait orientation, narrower card width (max-w-sm), no backdrop needed
+    // Photo 1: 9:16 portrait -> snapped to fixed 3:4 (0.75), compact width max-w-sm, clean object-cover
     const img1 = screen.getByAltText('東京晴空塔') as HTMLImageElement;
-    setImageDimensions(img1, 900, 1200);
-
+    setImageDimensions(img1, 720, 1280);
     expect(frame).toHaveAttribute('data-orientation', 'portrait');
     expect(frame.style.aspectRatio).toBe('0.75');
     expect(modalWrapper.className).toContain('max-w-sm');
-    expect(screen.queryByTestId('polaroid-photo-backdrop')).not.toBeInTheDocument();
+    expect(img1.className).toContain('object-cover');
 
-    // Switch to Photo 2: 16:10 landscape -> expands to max-w-md and updates aspectRatio
+    // Photo 2: 1:1 square -> snapped to fixed 1:1 (1), compact width max-w-sm
     fireEvent.click(screen.getByRole('button', { name: /下一張照片/i }));
     const img2 = screen.getByAltText('東京晴空塔') as HTMLImageElement;
-    setImageDimensions(img2, 1600, 1000);
+    setImageDimensions(img2, 1080, 1080);
+    expect(frame).toHaveAttribute('data-orientation', 'square');
+    expect(frame.style.aspectRatio).toBe('1');
+    expect(modalWrapper.className).toContain('max-w-sm');
+    expect(img2.className).toContain('object-cover');
 
-    expect(frame).toHaveAttribute('data-orientation', 'landscape');
-    expect(frame.style.aspectRatio).toBe('1.6');
-    expect(modalWrapper.className).toContain('max-w-md');
-
-    // Switch to Photo 3: ultra-tall 500x1200 -> uses object-contain + blurred backdrop so 0% is cropped
+    // Photo 3: 16:9 wide landscape -> snapped to fixed 4:3, wider max-w-md
     fireEvent.click(screen.getByRole('button', { name: /下一張照片/i }));
     const img3 = screen.getByAltText('東京晴空塔') as HTMLImageElement;
-    setImageDimensions(img3, 500, 1200);
-
-    expect(frame).toHaveAttribute('data-orientation', 'portrait');
-    expect(img3.className).toContain('object-contain');
-    expect(screen.getByTestId('polaroid-photo-backdrop')).toBeInTheDocument();
+    setImageDimensions(img3, 1920, 1080);
+    expect(frame).toHaveAttribute('data-orientation', 'landscape');
+    expect(Number(frame.style.aspectRatio)).toBeCloseTo(4 / 3, 4);
+    expect(modalWrapper.className).toContain('max-w-md');
+    expect(img3.className).toContain('object-cover');
   });
 });
