@@ -210,7 +210,20 @@ export async function fetchRemoteFirebaseData(uid: string): Promise<BackupPayloa
 
   const footprints: Footprint[] = fpSnap.docs.map((d) => d.data() as Footprint);
   const wishes: Wish[] = wishSnap.docs.map((d) => d.data() as Wish);
-  const trips: Trip[] = tripSnap.docs.map((d) => d.data() as Trip);
+  const fpById = new Map(footprints.map((f) => [f.id, f]));
+  const trips: Trip[] = tripSnap.docs.map((d) => {
+    const raw = d.data() as Trip;
+    return {
+      ...raw,
+      days: (raw.days || []).map((day) => ({
+        ...day,
+        items: (day.items || []).map((it) => ({
+          ...it,
+          footprint: it.footprintId ? fpById.get(it.footprintId) ?? it.footprint ?? null : null,
+        })),
+      })),
+    };
+  });
   const companions: Companion[] = compSnap.docs.map((d) => d.data() as Companion);
   const trails: Trail[] = trailSnap.docs.map((d) => d.data() as Trail);
 
@@ -245,6 +258,24 @@ export function stripUndefined<T>(value: T): T {
 }
 
 /**
+ * Strip embedded `item.footprint` objects (which duplicate base64 photos) before writing a Trip doc
+ * to Cloud Firestore, keeping each Trip doc well under Firestore's 1 MiB per-document limit.
+ * Footprints are stored in their own `footprints/{id}` subcollection and re-hydrated on read.
+ */
+export function dehydrateTripForSync(trip: Trip): Trip {
+  return {
+    ...trip,
+    days: (trip.days || []).map((day) => ({
+      ...day,
+      items: (day.items || []).map((it) => ({
+        ...it,
+        footprint: null,
+      })),
+    })),
+  };
+}
+
+/**
  * Upload local backup payload to user's Cloud Firestore subcollections using batched writes
  */
 export async function uploadToFirebase(uid: string, payload: BackupPayload): Promise<void> {
@@ -276,10 +307,10 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
     await addBatchOp(ref, w);
   }
 
-  // 3. Trips
+  // 3. Trips (dehydrated so embedded footprint photos never push a Trip doc over Firestore's 1 MiB limit)
   for (const t of payload.trips || []) {
     const ref = doc(db, 'users', uid, 'trips', t.id);
-    await addBatchOp(ref, t);
+    await addBatchOp(ref, dehydrateTripForSync(t));
   }
 
   // 4. Companions

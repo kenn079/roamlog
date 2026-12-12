@@ -79,6 +79,7 @@ export function mergeBackupStores(
         : null,
   }));
 
+  const mergedFpById = new Map(mergedFootprints.map((f) => [f.id, f]));
   const mergedTrips: Trip[] = rawMergedTrips.map((t) => ({
     ...t,
     days: (t.days || []).map((d) => ({
@@ -89,7 +90,7 @@ export function mergeBackupStores(
         return {
           ...it,
           footprintId: validFpId,
-          footprint: validFpId ? it.footprint ?? null : null,
+          footprint: validFpId ? mergedFpById.get(validFpId) ?? it.footprint ?? null : null,
         };
       }),
     })),
