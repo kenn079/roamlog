@@ -1,12 +1,27 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, Trash2, Tent, Search, ArrowUpDown, X, Palette, Sparkles, Check } from 'lucide-react';
-import { EmptyCamp, tiltFor } from './CampDecor';
-import { PolaroidChinArt, PolaroidTopDecor } from './PolaroidStyleDecor';
 import {
-  POLAROID_STYLES,
+  MapPin,
+  Trash2,
+  Tent,
+  Search,
+  ArrowUpDown,
+  X,
+  Palette,
+  Sparkles,
+  Check,
+  ChevronDown,
+  ChevronRight,
+} from 'lucide-react';
+import { EmptyCamp, tiltFor } from './CampDecor';
+import { PolaroidChinArt, PolaroidFrameOverlay, PolaroidTopDecor } from './PolaroidStyleDecor';
+import {
+  POLAROID_STYLE_CATEGORIES,
+  getPolaroidStyleCategory,
   getPolaroidStyleMeta,
+  getPolaroidStylesByCategory,
   usePolaroidStyles,
   type PolaroidPresetId,
+  type PolaroidStyleCategoryId,
 } from '../lib/polaroidStyles';
 import type { Footprint } from '../../shared/types';
 
@@ -140,8 +155,11 @@ export function PolaroidGalleryView({
   const [isMorphing, setIsMorphing] = useState(false);
   const [livePinchScale, setLivePinchScale] = useState<number>(1);
   const [styleTrayOpen, setStyleTrayOpen] = useState(false);
+  const [openStyleCategory, setOpenStyleCategory] = useState<PolaroidStyleCategoryId | null>(null);
   const [customEditing, setCustomEditing] = useState(false);
   const [activeCardPickerId, setActiveCardPickerId] = useState<string | null>(null);
+  const [openCardPickerCategory, setOpenCardPickerCategory] =
+    useState<PolaroidStyleCategoryId | null>(null);
 
   const { wallMode, setWallMode, setCardStyle, resolveStyleForFootprint } = usePolaroidStyles();
 
@@ -297,20 +315,29 @@ export function PolaroidGalleryView({
     setWallMode(presetId);
     setCustomEditing(false);
     setActiveCardPickerId(null);
+    if (presetId === 'classic') {
+      setOpenStyleCategory(null);
+    }
   };
 
   const handleEnterCustomMode = () => {
     setWallMode('custom');
     setCustomEditing(true);
     setStyleTrayOpen(false);
+    setOpenStyleCategory(null);
     setActiveCardPickerId(null);
+    setOpenCardPickerCategory(null);
   };
 
   const handleExitCustomMode = () => {
     setCustomEditing(false);
     setActiveCardPickerId(null);
+    setOpenCardPickerCategory(null);
   };
 
+  const activeWallCategory =
+    wallMode === 'custom' ? null : getPolaroidStyleCategory(wallMode);
+  const classicStyleMeta = getPolaroidStyleMeta('classic');
   const activeModeLabel =
     wallMode === 'custom' ? '自訂' : getPolaroidStyleMeta(wallMode).name;
 
@@ -465,7 +492,11 @@ export function PolaroidGalleryView({
               aria-expanded={styleTrayOpen}
               aria-label="變更拍立得樣式"
               onClick={() => {
-                setStyleTrayOpen((open) => !open);
+                setStyleTrayOpen((open) => {
+                  const nextOpen = !open;
+                  setOpenStyleCategory(nextOpen ? activeWallCategory : null);
+                  return nextOpen;
+                });
                 setActiveCardPickerId(null);
               }}
               className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold border transition cursor-pointer shrink-0 ${
@@ -495,7 +526,7 @@ export function PolaroidGalleryView({
         )}
       </div>
 
-      {/* Expandable Polaroid Style Selector Bar (Custom first, followed by preset styles) */}
+      {/* Expandable Categorized Polaroid Style Selector (Custom, Default, Christmas -> Submenu, Harry Potter -> Submenu) */}
       {footprints.length > 0 && styleTrayOpen && (
         <div
           data-testid="polaroid-style-tray"
@@ -518,36 +549,113 @@ export function PolaroidGalleryView({
 
             <span aria-hidden="true" className="w-px h-5 bg-line shrink-0" />
 
-            {POLAROID_STYLES.map((style) => {
-              const isSelected = wallMode === style.id;
+            <button
+              type="button"
+              data-testid="polaroid-style-option-classic"
+              onClick={() => handleSelectWallPreset('classic')}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition cursor-pointer shrink-0 ${
+                wallMode === 'classic'
+                  ? 'bg-accent text-on-accent border-accent'
+                  : 'bg-surface-2 text-ink border-line hover:border-accent'
+              }`}
+            >
+              <span
+                aria-hidden="true"
+                className="w-3 h-3 rounded-full border border-black/20 shrink-0 dark:hidden"
+                style={{ backgroundColor: classicStyleMeta.swatchLight }}
+              />
+              <span
+                aria-hidden="true"
+                className="w-3 h-3 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                style={{ backgroundColor: classicStyleMeta.swatchDark }}
+              />
+              <span>預設</span>
+              {wallMode === 'classic' && <Check className="w-3 h-3" />}
+            </button>
+
+            {POLAROID_STYLE_CATEGORIES.map((category) => {
+              const isExpanded = openStyleCategory === category.id;
+              const isActiveCategory = activeWallCategory === category.id;
               return (
                 <button
-                  key={style.id}
+                  key={category.id}
                   type="button"
-                  data-testid={`polaroid-style-option-${style.id}`}
-                  onClick={() => handleSelectWallPreset(style.id)}
+                  data-testid={`polaroid-style-category-${category.id}`}
+                  aria-expanded={isExpanded}
+                  onClick={() =>
+                    setOpenStyleCategory((prev) => (prev === category.id ? null : category.id))
+                  }
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition cursor-pointer shrink-0 ${
-                    isSelected
-                      ? 'bg-accent text-on-accent border-accent'
-                      : 'bg-surface-2 text-ink border-line hover:border-accent'
+                    isExpanded
+                      ? 'bg-accent text-on-accent border-accent shadow-xs'
+                      : isActiveCategory
+                        ? 'bg-accent/14 text-ink border-accent/60'
+                        : 'bg-surface-2 text-ink border-line hover:border-accent'
                   }`}
                 >
                   <span
                     aria-hidden="true"
                     className="w-3 h-3 rounded-full border border-black/20 shrink-0 dark:hidden"
-                    style={{ backgroundColor: style.swatchLight }}
+                    style={{ backgroundColor: category.swatchLight }}
                   />
                   <span
                     aria-hidden="true"
                     className="w-3 h-3 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
-                    style={{ backgroundColor: style.swatchDark }}
+                    style={{ backgroundColor: category.swatchDark }}
                   />
-                  <span>{style.name}</span>
-                  {isSelected && <Check className="w-3 h-3" />}
+                  <span>{category.name}</span>
+                  {isActiveCategory && !isExpanded && (
+                    <span className="text-[10px] opacity-80">· {activeModeLabel}</span>
+                  )}
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                      isExpanded ? 'rotate-180' : ''
+                    }`}
+                  />
                 </button>
               );
             })}
           </div>
+
+          {openStyleCategory && (
+            <div
+              data-testid={`polaroid-style-submenu-${openStyleCategory}`}
+              className="flex items-center gap-2 overflow-x-auto pt-2 border-t border-line/70 pb-0.5"
+            >
+              <span className="text-[11px] font-bold text-ink-soft whitespace-nowrap shrink-0 pl-1">
+                {POLAROID_STYLE_CATEGORIES.find((c) => c.id === openStyleCategory)?.name}款：
+              </span>
+              {getPolaroidStylesByCategory(openStyleCategory).map((style) => {
+                const isSelected = wallMode === style.id;
+                return (
+                  <button
+                    key={style.id}
+                    type="button"
+                    data-testid={`polaroid-style-option-${style.id}`}
+                    onClick={() => handleSelectWallPreset(style.id)}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold border whitespace-nowrap transition cursor-pointer shrink-0 ${
+                      isSelected
+                        ? 'bg-accent text-on-accent border-accent'
+                        : 'bg-surface-2 text-ink border-line hover:border-accent'
+                    }`}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="w-3 h-3 rounded-full border border-black/20 shrink-0 dark:hidden"
+                      style={{ backgroundColor: style.swatchLight }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="w-3 h-3 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                      style={{ backgroundColor: style.swatchDark }}
+                    />
+                    <span>{style.name}</span>
+                    {isSelected && <Check className="w-3 h-3" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -641,7 +749,13 @@ export function PolaroidGalleryView({
                   data-polaroid-style={cardStyle}
                   onClick={() => {
                     if (customEditing) {
-                      setActiveCardPickerId((prev) => (prev === fp.id ? null : fp.id));
+                      setActiveCardPickerId((prev) => {
+                        const nextId = prev === fp.id ? null : fp.id;
+                        setOpenCardPickerCategory(
+                          nextId ? getPolaroidStyleCategory(cardStyle) : null
+                        );
+                        return nextId;
+                      });
                       return;
                     }
                     onSelectFootprint(fp);
@@ -659,6 +773,7 @@ export function PolaroidGalleryView({
                     shouldAnimateEntrance ? 'polaroid-deal-card' : ''
                   } ${customEditing ? 'ring-2 ring-dashed ring-accent/70 ring-offset-2 ring-offset-canvas' : ''}`}
                 >
+                  {zoomTier !== 'small' && <PolaroidFrameOverlay styleId={cardStyle} />}
                   {zoomTier !== 'small' && (
                     <PolaroidTopDecor
                       styleId={cardStyle}
@@ -734,7 +849,10 @@ export function PolaroidGalleryView({
                         <Trash2 className={tierStyle.deleteIconClass} />
                       </button>
                     ))}
-                  <div className={`aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden ${tierStyle.photoWrapClass} relative`}>
+                  <div
+                    data-polaroid-photo="true"
+                    className={`aspect-[4/3] w-full bg-surface-2 rounded-xs overflow-hidden ${tierStyle.photoWrapClass} relative`}
+                  >
                     {fp.photos[0] ? (
                       <img
                         src={fp.photos[0].url}
@@ -764,60 +882,145 @@ export function PolaroidGalleryView({
                   {zoomTier !== 'small' && cardStyle !== 'classic' && (
                     <PolaroidChinArt
                       styleId={cardStyle}
+                      compact
                       className={zoomTier === 'large' ? 'h-9 mt-1' : 'h-6 mt-0.5'}
                     />
                   )}
 
-                  {/* Per-Card Style Picker Popover (only accessible in Custom Editing mode) */}
+                  {/* Per-Card Categorized Style Picker Popover (only accessible in Custom Editing mode) */}
                   {isPickerOpen && (
                     <div
                       data-testid={`polaroid-card-picker-${fp.id}`}
                       onClick={(e) => e.stopPropagation()}
-                      className="absolute inset-1.5 z-30 rounded-md bg-surface/95 backdrop-blur-md border border-line shadow-lg p-2 flex flex-col justify-center gap-1 overflow-y-auto"
+                      className="absolute inset-1.5 z-30 rounded-md bg-surface/95 backdrop-blur-md border border-line shadow-lg p-2 flex flex-col justify-start gap-1 overflow-y-auto"
                     >
-                      <div className="flex items-center justify-between text-[10px] font-bold text-ink-soft px-1 pb-0.5 border-b border-line">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-ink-soft px-1 pb-0.5 border-b border-line shrink-0">
                         <span>選擇此張樣式</span>
                         <button
                           type="button"
                           aria-label="關閉單張樣式選單"
-                          onClick={() => setActiveCardPickerId(null)}
+                          onClick={() => {
+                            setActiveCardPickerId(null);
+                            setOpenCardPickerCategory(null);
+                          }}
                           className="text-ink-faint hover:text-ink cursor-pointer"
                         >
                           <X className="w-3 h-3" />
                         </button>
                       </div>
-                      {POLAROID_STYLES.map((style) => {
-                        const active = cardStyle === style.id;
+
+                      <button
+                        type="button"
+                        data-testid={`polaroid-card-picker-option-${fp.id}-classic`}
+                        onClick={() => {
+                          setCardStyle(fp.id, 'classic');
+                          setActiveCardPickerId(null);
+                          setOpenCardPickerCategory(null);
+                        }}
+                        className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer shrink-0 ${
+                          cardStyle === 'classic'
+                            ? 'bg-accent text-on-accent'
+                            : 'text-ink hover:bg-surface-2'
+                        }`}
+                      >
+                        <span className="flex items-center gap-1.5 truncate">
+                          <span
+                            aria-hidden="true"
+                            className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0 dark:hidden"
+                            style={{ backgroundColor: classicStyleMeta.swatchLight }}
+                          />
+                          <span
+                            aria-hidden="true"
+                            className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                            style={{ backgroundColor: classicStyleMeta.swatchDark }}
+                          />
+                          <span className="truncate">預設</span>
+                        </span>
+                        {cardStyle === 'classic' && <Check className="w-3 h-3 shrink-0" />}
+                      </button>
+
+                      {POLAROID_STYLE_CATEGORIES.map((category) => {
+                        const isCatOpen = openCardPickerCategory === category.id;
+                        const isCatActive = getPolaroidStyleCategory(cardStyle) === category.id;
                         return (
-                          <button
-                            key={style.id}
-                            type="button"
-                            data-testid={`polaroid-card-picker-option-${fp.id}-${style.id}`}
-                            onClick={() => {
-                              setCardStyle(fp.id, style.id);
-                              setActiveCardPickerId(null);
-                            }}
-                            className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
-                              active
-                                ? 'bg-accent text-on-accent'
-                                : 'text-ink hover:bg-surface-2'
-                            }`}
-                          >
-                            <span className="flex items-center gap-1.5 truncate">
-                              <span
-                                aria-hidden="true"
-                                className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0 dark:hidden"
-                                style={{ backgroundColor: style.swatchLight }}
+                          <div key={category.id} className="flex flex-col gap-0.5 shrink-0">
+                            <button
+                              type="button"
+                              data-testid={`polaroid-card-picker-category-${fp.id}-${category.id}`}
+                              aria-expanded={isCatOpen}
+                              onClick={() =>
+                                setOpenCardPickerCategory((prev) =>
+                                  prev === category.id ? null : category.id
+                                )
+                              }
+                              className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[11px] font-semibold transition cursor-pointer ${
+                                isCatOpen
+                                  ? 'bg-surface-2 text-ink'
+                                  : isCatActive
+                                    ? 'bg-accent/14 text-ink'
+                                    : 'text-ink hover:bg-surface-2'
+                              }`}
+                            >
+                              <span className="flex items-center gap-1.5 truncate">
+                                <span
+                                  aria-hidden="true"
+                                  className="w-2.5 h-2.5 rounded-full border border-black/20 shrink-0 dark:hidden"
+                                  style={{ backgroundColor: category.swatchLight }}
+                                />
+                                <span
+                                  aria-hidden="true"
+                                  className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                                  style={{ backgroundColor: category.swatchDark }}
+                                />
+                                <span className="truncate">{category.name}</span>
+                              </span>
+                              <ChevronRight
+                                className={`w-3 h-3 shrink-0 transition-transform duration-150 ${
+                                  isCatOpen ? 'rotate-90' : ''
+                                }`}
                               />
-                              <span
-                                aria-hidden="true"
-                                className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
-                                style={{ backgroundColor: style.swatchDark }}
-                              />
-                              <span className="truncate">{style.name}</span>
-                            </span>
-                            {active && <Check className="w-3 h-3 shrink-0" />}
-                          </button>
+                            </button>
+
+                            {isCatOpen && (
+                              <div className="pl-2 ml-2 border-l border-line flex flex-col gap-0.5">
+                                {getPolaroidStylesByCategory(category.id).map((style) => {
+                                  const active = cardStyle === style.id;
+                                  return (
+                                    <button
+                                      key={style.id}
+                                      type="button"
+                                      data-testid={`polaroid-card-picker-option-${fp.id}-${style.id}`}
+                                      onClick={() => {
+                                        setCardStyle(fp.id, style.id);
+                                        setActiveCardPickerId(null);
+                                        setOpenCardPickerCategory(null);
+                                      }}
+                                      className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-md text-[10.5px] font-semibold transition cursor-pointer ${
+                                        active
+                                          ? 'bg-accent text-on-accent'
+                                          : 'text-ink hover:bg-surface-2'
+                                      }`}
+                                    >
+                                      <span className="flex items-center gap-1.5 truncate">
+                                        <span
+                                          aria-hidden="true"
+                                          className="w-2 h-2 rounded-full border border-black/20 shrink-0 dark:hidden"
+                                          style={{ backgroundColor: style.swatchLight }}
+                                        />
+                                        <span
+                                          aria-hidden="true"
+                                          className="w-2 h-2 rounded-full border border-white/30 shrink-0 hidden dark:inline-block"
+                                          style={{ backgroundColor: style.swatchDark }}
+                                        />
+                                        <span className="truncate">{style.name}</span>
+                                      </span>
+                                      {active && <Check className="w-3 h-3 shrink-0" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         );
                       })}
                     </div>

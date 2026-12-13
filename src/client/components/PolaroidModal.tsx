@@ -23,7 +23,7 @@ import {
   type PhotoFrameMetrics,
 } from '../lib/photoOrientation';
 import { usePolaroidStyles } from '../lib/polaroidStyles';
-import { PolaroidChinArt, PolaroidTopDecor } from './PolaroidStyleDecor';
+import { PolaroidChinArt, PolaroidFrameOverlay, PolaroidTopDecor } from './PolaroidStyleDecor';
 import type {
   Companion,
   Coordinates,
@@ -478,6 +478,7 @@ export function PolaroidModal({
               editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
             }`}
           >
+        {!editing && <PolaroidFrameOverlay styleId={activePolaroidStyle} />}
         {!editing && <PolaroidTopDecor styleId={activePolaroidStyle} className="h-5" />}
         {/* Top Controls */}
         <div className="flex items-center justify-between gap-2 mb-3">
@@ -557,6 +558,7 @@ export function PolaroidModal({
         {/* Polaroid Photo Area (3 fixed classic film formats: portrait 3:4, square 1:1, landscape 4:3) */}
         <div
           data-testid="polaroid-photo-frame"
+          data-polaroid-photo="true"
           data-orientation={currentPhoto ? currentPhotoMetrics.orientation : 'landscape'}
           style={{
             aspectRatio: String(

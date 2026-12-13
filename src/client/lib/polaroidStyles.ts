@@ -6,13 +6,50 @@ export type PolaroidPresetId =
   | 'xmas-plaid'
   | 'xmas-snow'
   | 'xmas-hat'
-  | 'xmas-sleigh';
+  | 'xmas-sleigh'
+  | 'hp-owl-post'
+  | 'hp-marauder'
+  | 'hp-express'
+  | 'poke-ribbon'
+  | 'poke-instax'
+  | 'poke-moon';
 
 export type PolaroidWallMode = PolaroidPresetId | 'custom';
+
+export type PolaroidStyleCategoryId = 'christmas' | 'harry-potter' | 'pokemon';
+
+export interface PolaroidStyleCategoryDefinition {
+  id: PolaroidStyleCategoryId;
+  name: string;
+  swatchLight: string;
+  swatchDark: string;
+}
+
+export const POLAROID_STYLE_CATEGORIES: readonly PolaroidStyleCategoryDefinition[] = [
+  {
+    id: 'christmas',
+    name: '聖誕節',
+    swatchLight: '#b64c40',
+    swatchDark: '#8f3830',
+  },
+  {
+    id: 'harry-potter',
+    name: '哈利波特',
+    swatchLight: '#efe1c6',
+    swatchDark: '#8a2f2f',
+  },
+  {
+    id: 'pokemon',
+    name: '寶可夢',
+    swatchLight: '#c45347',
+    swatchDark: '#de7164',
+  },
+] as const;
 
 export interface PolaroidStyleDefinition {
   id: PolaroidPresetId;
   name: string;
+  category: 'default' | PolaroidStyleCategoryId;
   season?: 'christmas';
   swatchLight: string;
   swatchDark: string;
@@ -21,13 +58,15 @@ export interface PolaroidStyleDefinition {
 export const POLAROID_STYLES: readonly PolaroidStyleDefinition[] = [
   {
     id: 'classic',
-    name: '經典原版',
+    name: '預設',
+    category: 'default',
     swatchLight: '#ffffff',
     swatchDark: '#182238',
   },
   {
     id: 'xmas-plaid',
     name: '暖爐格紋',
+    category: 'christmas',
     season: 'christmas',
     swatchLight: '#f6ebe4',
     swatchDark: '#3d2226',
@@ -35,6 +74,7 @@ export const POLAROID_STYLES: readonly PolaroidStyleDefinition[] = [
   {
     id: 'xmas-snow',
     name: '雪夜營火',
+    category: 'christmas',
     season: 'christmas',
     swatchLight: '#e8f0f8',
     swatchDark: '#1d3630',
@@ -42,6 +82,7 @@ export const POLAROID_STYLES: readonly PolaroidStyleDefinition[] = [
   {
     id: 'xmas-hat',
     name: '暖紅聖誕帽',
+    category: 'christmas',
     season: 'christmas',
     swatchLight: '#b64c40',
     swatchDark: '#8f3830',
@@ -49,11 +90,67 @@ export const POLAROID_STYLES: readonly PolaroidStyleDefinition[] = [
   {
     id: 'xmas-sleigh',
     name: '星夜馴鹿雪橇',
+    category: 'christmas',
     season: 'christmas',
     swatchLight: '#27354b',
     swatchDark: '#f3ede0',
   },
+  {
+    id: 'hp-owl-post',
+    name: '霍格華茲信箋',
+    category: 'harry-potter',
+    swatchLight: '#f5ebd7',
+    swatchDark: '#282019',
+  },
+  {
+    id: 'hp-marauder',
+    name: '活點星圖',
+    category: 'harry-potter',
+    swatchLight: '#1d273b',
+    swatchDark: '#152523',
+  },
+  {
+    id: 'hp-express',
+    name: '9¾ 月台乘車券',
+    category: 'harry-potter',
+    swatchLight: '#7a2626',
+    swatchDark: '#9e3838',
+  },
+  {
+    id: 'poke-ribbon',
+    name: '殿堂華麗緞帶',
+    category: 'pokemon',
+    swatchLight: '#f8f1ee',
+    swatchDark: '#241d2e',
+  },
+  {
+    id: 'poke-instax',
+    name: 'Instax 精靈球底片',
+    category: 'pokemon',
+    swatchLight: '#faf7f2',
+    swatchDark: '#1c2231',
+  },
+  {
+    id: 'poke-moon',
+    name: '星夜銀箔・月亮球',
+    category: 'pokemon',
+    swatchLight: '#21293c',
+    swatchDark: '#161c2c',
+  },
 ] as const;
+
+export function getPolaroidStylesByCategory(
+  categoryId: PolaroidStyleCategoryId
+): PolaroidStyleDefinition[] {
+  return POLAROID_STYLES.filter((s) => s.category === categoryId);
+}
+
+export function getPolaroidStyleCategory(
+  id: PolaroidPresetId
+): PolaroidStyleCategoryId | null {
+  const meta = getPolaroidStyleMeta(id);
+  return meta.category === 'default' ? null : meta.category;
+}
 
 export const POLAROID_WALL_MODE_KEY = 'roamlog-polaroid-wall-mode';
 export const POLAROID_CUSTOM_MAP_KEY = 'roamlog-polaroid-custom-styles';

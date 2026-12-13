@@ -364,6 +364,265 @@
     color: var(--paper-ink);
   }
 
+  /* ── Polaroid Harry Potter Collector Cardstock Styles (Light & Dark Editions) ── */
+  .polaroid[data-polaroid-style="hp-owl-post"] {
+    --paper: #f5ebd7;
+    --paper-ink: #35271d;
+    --p-gold: #a67b32;
+    --p-wax: #9e352f;
+    --p-muted: #9a815e;
+    background-color: #f5ebd7;
+    background-image:
+      radial-gradient(ellipse at 50% 40%, rgba(255, 251, 240, 0.6) 0%, rgba(180, 144, 92, 0.18) 100%),
+      repeating-linear-gradient(0deg, rgba(120, 88, 52, 0.024) 0 1px, transparent 1px 6px);
+    border-color: rgba(154, 118, 66, 0.44);
+    box-shadow:
+      inset 0 0 0 3px rgba(166, 123, 50, 0.14),
+      inset 0 0 0 4.5px rgba(245, 235, 215, 0.78),
+      inset 0 0 0 5.5px rgba(166, 123, 50, 0.24),
+      0 6px 18px -10px rgb(0 0 0 / 0.45);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="hp-owl-post"] {
+    --paper: #282019;
+    --paper-ink: #f4e8d2;
+    --p-gold: #dcb464;
+    --p-wax: #cd554d;
+    --p-muted: #a28c70;
+    background-color: #282019;
+    background-image:
+      radial-gradient(ellipse at 50% 38%, rgba(220, 180, 100, 0.09) 0%, rgba(12, 8, 5, 0.28) 100%),
+      repeating-linear-gradient(0deg, rgba(235, 210, 172, 0.022) 0 1px, transparent 1px 6px);
+    border-color: rgba(220, 180, 100, 0.3);
+    box-shadow:
+      inset 0 0 0 3px rgba(220, 180, 100, 0.11),
+      inset 0 0 0 4.5px rgba(40, 32, 25, 0.82),
+      inset 0 0 0 5.5px rgba(220, 180, 100, 0.2),
+      0 10px 24px -10px rgb(0 0 0 / 0.65);
+    color: var(--paper-ink);
+  }
+
+  .polaroid[data-polaroid-style="hp-marauder"] {
+    --paper: #1d273b;
+    --paper-ink: #f4ecd9;
+    --p-gold: #e2be6d;
+    --p-accent: #7cb69e;
+    --p-muted: #6c80a3;
+    background-color: #1d273b;
+    background-image:
+      radial-gradient(
+        circle at 82% 84%,
+        transparent 16%,
+        rgba(226, 190, 109, 0.1) 16.5%,
+        transparent 17.5%,
+        transparent 32%,
+        rgba(226, 190, 109, 0.065) 32.5%,
+        transparent 33.5%,
+        transparent 48%,
+        rgba(226, 190, 109, 0.045) 48.5%,
+        transparent 49.5%
+      ),
+      radial-gradient(circle at 16% 14%, rgba(226, 190, 109, 0.08) 0%, transparent 46%);
+    border-color: rgba(226, 190, 109, 0.34);
+    box-shadow:
+      inset 0 0 0 1px rgba(226, 190, 109, 0.16),
+      0 6px 18px -10px rgb(0 0 0 / 0.45);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="hp-marauder"] {
+    --paper: #152523;
+    --paper-ink: #eef4ec;
+    --p-gold: #e7c778;
+    --p-accent: #84c7af;
+    --p-muted: #63887e;
+    background-color: #152523;
+    background-image:
+      radial-gradient(
+        circle at 82% 84%,
+        transparent 16%,
+        rgba(231, 199, 120, 0.1) 16.5%,
+        transparent 17.5%,
+        transparent 32%,
+        rgba(132, 199, 175, 0.07) 32.5%,
+        transparent 33.5%,
+        transparent 48%,
+        rgba(231, 199, 120, 0.045) 48.5%,
+        transparent 49.5%
+      ),
+      radial-gradient(circle at 16% 14%, rgba(132, 199, 175, 0.08) 0%, transparent 46%);
+    border-color: rgba(231, 199, 120, 0.3);
+    box-shadow:
+      inset 0 0 0 1px rgba(231, 199, 120, 0.18),
+      0 10px 24px -10px rgb(0 0 0 / 0.65);
+    color: var(--paper-ink);
+  }
+
+  .polaroid[data-polaroid-style="hp-express"] {
+    --paper: #f3e8db;
+    --paper-ink: #341d1c;
+    --p-burgundy: #7a2626;
+    --p-gold: #b28434;
+    --p-muted: #8f6b64;
+    background-color: #f3e8db;
+    background-image:
+      linear-gradient(
+        180deg,
+        #7a2626 0 5px,
+        transparent 5px 7px,
+        rgba(178, 132, 52, 0.55) 7px 8px,
+        transparent 8px
+      ),
+      linear-gradient(
+        0deg,
+        #7a2626 0 5px,
+        transparent 5px 7px,
+        rgba(178, 132, 52, 0.55) 7px 8px,
+        transparent 8px
+      ),
+      radial-gradient(ellipse at 50% 45%, rgba(255, 250, 242, 0.5) 0%, rgba(164, 122, 108, 0.1) 100%);
+    border-color: rgba(122, 38, 38, 0.38);
+    box-shadow:
+      inset 0 0 0 1px rgba(178, 132, 52, 0.2),
+      0 6px 18px -10px rgb(0 0 0 / 0.45);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="hp-express"] {
+    --paper: #2a191c;
+    --paper-ink: #f7ece2;
+    --p-burgundy: #e1ba68;
+    --p-gold: #e1ba68;
+    --p-muted: #b58d88;
+    background-color: #2a191c;
+    background-image:
+      linear-gradient(
+        180deg,
+        #9e3838 0 5px,
+        transparent 5px 7px,
+        rgba(225, 186, 104, 0.5) 7px 8px,
+        transparent 8px
+      ),
+      linear-gradient(
+        0deg,
+        #9e3838 0 5px,
+        transparent 5px 7px,
+        rgba(225, 186, 104, 0.5) 7px 8px,
+        transparent 8px
+      );
+    border-color: rgba(225, 186, 104, 0.3);
+    box-shadow:
+      inset 0 0 0 1px rgba(225, 186, 104, 0.16),
+      0 10px 24px -10px rgb(0 0 0 / 0.65);
+    color: var(--paper-ink);
+  }
+
+  /* ── Polaroid Pokémon Collector Styles (Light & Dark Editions) ── */
+  .polaroid[data-polaroid-style="poke-ribbon"] {
+    --paper: #f8f1ee;
+    --paper-ink: #36272c;
+    --p-ink: #5a3e48;
+    --p-rose: #b8586c;
+    --p-gold: #b88c3b;
+    background-color: #f8f1ee;
+    background-image: radial-gradient(
+      ellipse at 50% 35%,
+      rgba(255, 252, 250, 0.62) 0%,
+      rgba(184, 124, 138, 0.12) 100%
+    );
+    border-color: rgba(176, 124, 136, 0.38);
+    box-shadow:
+      inset 0 0 0 3px rgba(184, 140, 59, 0.12),
+      inset 0 0 0 4.5px rgba(248, 241, 238, 0.85),
+      inset 0 0 0 5.5px rgba(184, 88, 108, 0.2),
+      0 6px 18px -10px rgb(0 0 0 / 0.45);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="poke-ribbon"] {
+    --paper: #241d2e;
+    --paper-ink: #f7eef3;
+    --p-ink: #e5d2dc;
+    --p-rose: #df8298;
+    --p-gold: #e6c378;
+    background-color: #241d2e;
+    background-image: radial-gradient(
+      ellipse at 50% 35%,
+      rgba(223, 130, 152, 0.08) 0%,
+      rgba(12, 8, 20, 0.28) 100%
+    );
+    border-color: rgba(223, 154, 172, 0.28);
+    box-shadow:
+      inset 0 0 0 3px rgba(230, 195, 120, 0.12),
+      inset 0 0 0 4.5px rgba(36, 29, 46, 0.85),
+      inset 0 0 0 5.5px rgba(223, 130, 152, 0.22),
+      0 10px 24px -10px rgb(0 0 0 / 0.65);
+    color: var(--paper-ink);
+  }
+
+  .polaroid[data-polaroid-style="poke-instax"] {
+    --paper: #faf7f2;
+    --paper-ink: #2c2725;
+    --p-red: #c45347;
+    --p-gold: #c79a3c;
+    --p-ink: #423c3a;
+    --p-rose: #c47686;
+    background-color: #faf7f2;
+    border-color: rgba(182, 148, 136, 0.36);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="poke-instax"] {
+    --paper: #1c2231;
+    --paper-ink: #f2eee8;
+    --p-red: #de7164;
+    --p-gold: #e6c26e;
+    --p-ink: #d6dce8;
+    --p-rose: #df94a4;
+    background-color: #1c2231;
+    border-color: rgba(222, 162, 152, 0.24);
+    color: var(--paper-ink);
+  }
+  .polaroid[data-polaroid-style="poke-instax"] [data-polaroid-photo="true"] {
+    box-shadow:
+      0 0 0 3px var(--paper),
+      inset 0 2px 5px rgba(0, 0, 0, 0.2);
+  }
+
+  .polaroid[data-polaroid-style="poke-moon"] {
+    --paper: #21293c;
+    --paper-ink: #f0f2f8;
+    --p-ink: #d6def0;
+    --p-silver: #b9c4db;
+    --p-gold: #e4c478;
+    --p-border: #8f9bb5;
+    background-color: #21293c;
+    background-image: linear-gradient(
+      132deg,
+      rgba(214, 222, 240, 0.12) 0%,
+      rgba(33, 41, 60, 0.04) 38%,
+      rgba(232, 212, 160, 0.1) 54%,
+      rgba(33, 41, 60, 0.06) 76%,
+      rgba(185, 196, 219, 0.1) 100%
+    );
+    border-width: 4px;
+    border-color: var(--p-border);
+    border-radius: 6px;
+    box-shadow:
+      inset 0 0 0 1px rgba(228, 196, 120, 0.35),
+      0 10px 24px -10px rgba(12, 16, 28, 0.55);
+    color: var(--paper-ink);
+  }
+  [data-theme="dark"] .polaroid[data-polaroid-style="poke-moon"] {
+    --paper: #161c2c;
+    --p-border: #606d8a;
+    background-color: #161c2c;
+    border-color: var(--p-border);
+    box-shadow:
+      inset 0 0 0 1px rgba(228, 196, 120, 0.4),
+      0 14px 30px -10px rgba(0, 0, 0, 0.72);
+    color: var(--paper-ink);
+  }
+  .polaroid[data-polaroid-style="poke-moon"] [data-polaroid-photo="true"] {
+    border: 1.5px solid rgba(185, 196, 219, 0.45);
+  }
+
   /* ── iOS-inspired Liquid Glass surfaces & sliding pill ── */
   .liquid-glass {
     background: color-mix(in srgb, var(--surface) 70%, transparent);

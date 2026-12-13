@@ -1,5 +1,200 @@
-import React from 'react';
+import React, { useId } from 'react';
 import type { PolaroidPresetId } from '../lib/polaroidStyles';
+
+/**
+ * Optional four-corner filigree / astrolabe overlay rendered inside the Polaroid card
+ * (kept strictly inside the outer margin so it never interferes with modal controls).
+ */
+export function PolaroidFrameOverlay({
+  styleId,
+  className = '',
+}: {
+  styleId: PolaroidPresetId;
+  className?: string;
+}): React.ReactElement | null {
+  const uniqueId = useId();
+
+  if (styleId === 'hp-owl-post') {
+    const cornerSvg = (posClass: string, transform: string) => (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 18 18"
+        fill="none"
+        className={`absolute w-3.5 h-3.5 sm:w-4 sm:h-4 ${posClass}`}
+        style={{ transform }}
+      >
+        <path
+          d="M1.5 14 V3.4 C1.5 2.3 2.3 1.5 3.4 1.5 H14"
+          stroke="var(--p-gold)"
+          strokeWidth="1.05"
+          strokeLinecap="round"
+        />
+        <path
+          d="M4.2 9.8 V4.8 C4.2 4.4 4.4 4.2 4.8 4.2 H9.8"
+          stroke="var(--p-gold)"
+          strokeWidth="0.7"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
+        <polygon points="5.4,5.4 7,4 8.6,5.4 7,6.8" fill="var(--p-gold)" opacity="0.62" />
+      </svg>
+    );
+
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="polaroid-frame-overlay-hp-owl-post"
+        className={`pointer-events-none absolute inset-1.5 z-10 ${className}`}
+      >
+        {cornerSvg('top-0 left-0', 'none')}
+        {cornerSvg('top-0 right-0', 'scaleX(-1)')}
+        {cornerSvg('bottom-0 left-0', 'scaleY(-1)')}
+        {cornerSvg('bottom-0 right-0', 'scale(-1, -1)')}
+      </div>
+    );
+  }
+
+  if (styleId === 'hp-marauder') {
+    const tickSvg = (posClass: string, transform: string) => (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 18 18"
+        fill="none"
+        className={`absolute w-3.5 h-3.5 sm:w-4 sm:h-4 ${posClass}`}
+        style={{ transform }}
+      >
+        <path
+          d="M2 10.5 V2 H10.5"
+          stroke="var(--p-gold)"
+          strokeWidth="0.85"
+          strokeDasharray="2 2"
+          strokeLinecap="round"
+          opacity="0.7"
+        />
+        <circle cx="4.8" cy="4.8" r="1.15" fill="var(--p-gold)" opacity="0.78" />
+        <path d="M4.8 2.4 V7.2 M2.4 4.8 H7.2" stroke="var(--p-gold)" strokeWidth="0.55" opacity="0.55" />
+      </svg>
+    );
+
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="polaroid-frame-overlay-hp-marauder"
+        className={`pointer-events-none absolute inset-1.5 z-10 ${className}`}
+      >
+        {tickSvg('top-0 left-0', 'none')}
+        {tickSvg('top-0 right-0', 'scaleX(-1)')}
+        {tickSvg('bottom-0 left-0', 'scaleY(-1)')}
+        {tickSvg('bottom-0 right-0', 'scale(-1, -1)')}
+      </div>
+    );
+  }
+
+  if (styleId === 'poke-ribbon') {
+    const cornerSvg = (posClass: string, transform: string) => (
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 16 16"
+        fill="none"
+        className={`absolute w-3.5 h-3.5 sm:w-4 sm:h-4 ${posClass}`}
+        style={{ transform }}
+      >
+        <path
+          d="M2 10 C2 4.5, 4.5 2, 10 2"
+          stroke="var(--p-gold)"
+          strokeWidth="0.95"
+          strokeLinecap="round"
+          opacity="0.78"
+        />
+        <circle cx="4.5" cy="4.5" r="1.35" fill="var(--p-rose)" opacity="0.72" />
+      </svg>
+    );
+
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="polaroid-frame-overlay-poke-ribbon"
+        className={`pointer-events-none absolute inset-1.5 z-10 ${className}`}
+      >
+        {cornerSvg('top-0 left-0', 'none')}
+        {cornerSvg('top-0 right-0', 'scaleX(-1)')}
+        {cornerSvg('bottom-0 left-0', 'scaleY(-1)')}
+        {cornerSvg('bottom-0 right-0', 'scale(-1, -1)')}
+      </div>
+    );
+  }
+
+  if (styleId === 'poke-instax') {
+    const patternId = `poke-instax-pat-${uniqueId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+    return (
+      <svg
+        aria-hidden="true"
+        data-testid="polaroid-frame-overlay-poke-instax"
+        className={`pointer-events-none absolute inset-0 w-full h-full -z-10 overflow-hidden rounded-[inherit] opacity-[0.18] dark:opacity-[0.15] ${className}`}
+      >
+        <defs>
+          <pattern
+            id={patternId}
+            width="46"
+            height="46"
+            patternUnits="userSpaceOnUse"
+            patternTransform="rotate(-12)"
+          >
+            <g transform="translate(11 11)" stroke="var(--p-red)" strokeWidth="1.1" fill="none">
+              <circle cx="0" cy="0" r="6.5" />
+              <path d="M-6.5 0 H-2.1 M2.1 0 H6.5" />
+              <circle cx="0" cy="0" r="2.1" />
+            </g>
+            <path
+              d="M32 15 L35 11 L33.5 10.5 L37.5 6 L39.2 9.5 L36.2 11.2 L37.2 12.2 L33.8 16 Z"
+              fill="var(--p-gold)"
+            />
+            <g transform="translate(34 34)" stroke="var(--p-rose)" strokeWidth="1.05" fill="none">
+              <circle cx="0" cy="0" r="6" />
+              <path d="M-6 0 H-1.9 M1.9 0 H6" />
+              <circle cx="0" cy="0" r="1.9" />
+              <circle cx="0" cy="-3.2" r="1.1" fill="var(--p-rose)" stroke="none" />
+            </g>
+            <path
+              d="M11 32 V36 M9 34 H13"
+              stroke="var(--p-gold)"
+              strokeWidth="1"
+              strokeLinecap="round"
+            />
+          </pattern>
+        </defs>
+        <rect width="100%" height="100%" fill={`url(#${patternId})`} />
+      </svg>
+    );
+  }
+
+  if (styleId === 'poke-moon') {
+    return (
+      <svg
+        aria-hidden="true"
+        data-testid="polaroid-frame-overlay-poke-moon"
+        viewBox="0 0 240 300"
+        preserveAspectRatio="none"
+        fill="none"
+        className={`pointer-events-none absolute inset-0 w-full h-full -z-10 overflow-hidden rounded-[inherit] ${className}`}
+      >
+        <g fill="var(--p-gold)" opacity="0.55">
+          <circle cx="16" cy="14" r="1.1" />
+          <circle cx="222" cy="18" r="1.3" />
+          <circle cx="204" cy="238" r="1.1" />
+          <circle cx="22" cy="252" r="1.2" />
+          <circle cx="128" cy="10" r="0.9" />
+        </g>
+        <g stroke="var(--p-silver)" strokeWidth="0.7" opacity="0.45" strokeLinecap="round">
+          <path d="M216 266 V274 M212 270 H220" />
+          <path d="M24 228 V234 M21 231 H27" />
+        </g>
+      </svg>
+    );
+  }
+
+  return null;
+}
 
 /**
  * Optional top-edge decoration rendered inside the Polaroid card
@@ -52,9 +247,11 @@ export function PolaroidTopDecor({
 export function PolaroidChinArt({
   styleId,
   className = '',
+  compact = false,
 }: {
   styleId: PolaroidPresetId;
   className?: string;
+  compact?: boolean;
 }): React.ReactElement | null {
   if (styleId === 'classic') return null;
 
@@ -319,6 +516,421 @@ export function PolaroidChinArt({
           />
           <circle cx="218" cy="32.5" r="4.8" fill="var(--p-ink)" fillOpacity="0.28" />
           <path d="M216.2 30.8 C217 29.8, 219 29.8, 219.8 30.8" strokeWidth="0.8" opacity="0.65" />
+        </g>
+      </svg>
+    );
+  }
+
+  if (styleId === 'hp-owl-post') {
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="polaroid-chin-art-hp-owl-post"
+        className={`w-full select-none pointer-events-none flex items-center justify-between gap-2 pt-1.5 border-t border-dashed ${className}`}
+        style={{ borderColor: 'color-mix(in srgb, var(--p-gold) 42%, transparent)' }}
+      >
+        <div className="flex flex-col justify-center gap-0.5 min-w-0">
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 78 16"
+            fill="none"
+            className="w-16 sm:w-20 h-3.5 shrink-0"
+          >
+            <path
+              d="M2 13 C18 11, 36 7, 56 3 C51 9, 40 12.5, 24 13 L20 11 L16 13.5 Z"
+              fill="var(--p-gold)"
+              fillOpacity="0.2"
+              stroke="var(--p-gold)"
+              strokeWidth="0.95"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M2 13.5 C19 10.5, 38 6.5, 58 2"
+              stroke="var(--p-gold)"
+              strokeWidth="0.9"
+              strokeLinecap="round"
+            />
+            <path d="M62 8 L74 8" stroke="var(--p-muted)" strokeWidth="0.7" strokeDasharray="1.5 2" />
+          </svg>
+          <span
+            className="truncate italic text-[9px] sm:text-[10.5px] leading-tight"
+            style={{ fontFamily: 'Georgia, serif', color: 'var(--p-muted)' }}
+          >
+            Owl Post · Air Mail
+          </span>
+        </div>
+
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 66 48"
+          fill="none"
+          className="h-full max-h-12 w-auto shrink-0"
+        >
+          <g stroke="var(--p-gold)" strokeWidth="0.9" strokeLinecap="round" opacity="0.8">
+            <path d="M12 36 C7 29, 7 19, 13 12" />
+            <path d="M9 28 L5 26 M8.5 22 L4.5 20 M10.5 16 L7 14" />
+            <path d="M54 36 C59 29, 59 19, 53 12" />
+            <path d="M57 28 L61 26 M57.5 22 L61.5 20 M55.5 16 L59 14" />
+          </g>
+          <path
+            d="M33 4 C40 3, 49 8, 51 16 C53 25, 50 35, 43 40 C36 45, 25 44, 19 38 C13 32, 12 21, 16 13 C20 6, 26 5, 33 4 Z"
+            fill="var(--p-wax)"
+            fillOpacity="0.26"
+            stroke="var(--p-wax)"
+            strokeWidth="1.35"
+          />
+          <path
+            d="M20 15 C22 10, 27 8, 32 8"
+            stroke="var(--paper)"
+            strokeWidth="1"
+            strokeLinecap="round"
+            opacity="0.5"
+          />
+          <circle
+            cx="33"
+            cy="24"
+            r="14"
+            fill="var(--p-wax)"
+            fillOpacity="0.18"
+            stroke="var(--p-wax)"
+            strokeWidth="1.05"
+          />
+          <circle
+            cx="33"
+            cy="24"
+            r="11"
+            stroke="var(--p-wax)"
+            strokeWidth="0.7"
+            strokeDasharray="1.8 1.8"
+            opacity="0.8"
+          />
+          <path
+            d="M28.5 18 V30 M37.5 18 V30 M28.5 24 H37.5 M27 18 H30 M36 18 H39 M27 30 H30 M36 30 H39"
+            stroke="var(--p-wax)"
+            strokeWidth="1.45"
+            strokeLinecap="round"
+          />
+        </svg>
+      </div>
+    );
+  }
+
+  if (styleId === 'hp-marauder') {
+    return (
+      <svg
+        aria-hidden="true"
+        data-testid="polaroid-chin-art-hp-marauder"
+        viewBox="0 0 240 50"
+        fill="none"
+        className={`w-full select-none pointer-events-none ${className}`}
+      >
+        <line x1="6" y1="44" x2="234" y2="44" stroke="var(--p-muted)" strokeWidth="0.75" opacity="0.55" />
+        {/* Far-left miniature Hogwarts spires with glowing windows */}
+        <g stroke="var(--p-gold)" strokeWidth="0.95" strokeLinejoin="round" opacity="0.82">
+          <path
+            d="M10 44 V31 L14 23 L18 31 V44 M18 44 V27 L23 16 L28 27 V44 M28 44 V33 L31.5 26 L35 33 V44"
+            fill="var(--p-gold)"
+            fillOpacity="0.14"
+          />
+          <line x1="23" y1="16" x2="23" y2="12" strokeWidth="0.8" />
+          <circle cx="23" cy="33" r="1" fill="var(--p-gold)" stroke="none" />
+          <circle cx="14" cy="36" r="0.8" fill="var(--p-gold)" stroke="none" />
+        </g>
+        {/* Dotted trail & Marauder's footsteps */}
+        <path
+          d="M42 35 C64 27, 86 37, 112 29 C130 23, 144 27, 158 22"
+          stroke="var(--p-gold)"
+          strokeWidth="0.85"
+          strokeDasharray="2 3"
+          opacity="0.6"
+        />
+        <g fill="var(--p-gold)" opacity="0.88">
+          <g transform="translate(50 32) rotate(-15)">
+            <ellipse cx="0" cy="0" rx="2.6" ry="1.3" />
+            <circle cx="-3.9" cy="0.2" r="1.1" />
+          </g>
+          <g transform="translate(67 35) rotate(8)">
+            <ellipse cx="0" cy="0" rx="2.6" ry="1.3" />
+            <circle cx="-3.9" cy="-0.2" r="1.1" />
+          </g>
+          <g transform="translate(86 30) rotate(-12)">
+            <ellipse cx="0" cy="0" rx="2.6" ry="1.3" />
+            <circle cx="-3.9" cy="0.2" r="1.1" />
+          </g>
+          <g transform="translate(105 33) rotate(-14)">
+            <ellipse cx="0" cy="0" rx="2.6" ry="1.3" />
+            <circle cx="-3.9" cy="0.2" r="1.1" />
+          </g>
+          <g transform="translate(124 26) rotate(-8)">
+            <ellipse cx="0" cy="0" rx="2.6" ry="1.3" />
+            <circle cx="-3.9" cy="0.2" r="1.1" />
+          </g>
+          <g transform="translate(142 28) rotate(-18)">
+            <ellipse cx="0" cy="0" rx="2.6" ry="1.3" />
+            <circle cx="-3.9" cy="0.2" r="1.1" />
+          </g>
+        </g>
+        {/* Finely Feathered Golden Snitch inside celestial flight halo */}
+        <g stroke="var(--p-gold)" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="196" cy="24" r="16" strokeWidth="0.65" strokeDasharray="1.8 2.4" opacity="0.48" />
+          <path
+            d="M190 22 C180 12, 168 9, 159 13 C166 16.5, 172 19.5, 178 22.5 C182 24, 186 24, 190 23"
+            strokeWidth="1.05"
+            fill="var(--p-gold)"
+            fillOpacity="0.18"
+          />
+          <path d="M166 14 C173 16.8, 179 19.5, 185 22" strokeWidth="0.7" opacity="0.72" />
+          <path
+            d="M202 22 C212 12, 224 9, 233 13 C226 16.5, 220 19.5, 214 22.5 C210 24, 206 24, 202 23"
+            strokeWidth="1.05"
+            fill="var(--p-gold)"
+            fillOpacity="0.18"
+          />
+          <path d="M226 14 C219 16.8, 213 19.5, 207 22" strokeWidth="0.7" opacity="0.72" />
+          <circle cx="196" cy="24.5" r="6.2" fill="var(--p-gold)" fillOpacity="0.28" strokeWidth="1.2" />
+          <path d="M191.2 21.8 Q196 25 200.8 21.8" strokeWidth="0.75" opacity="0.8" />
+          <path d="M191.2 27.2 Q196 24 200.8 27.2" strokeWidth="0.75" opacity="0.8" />
+        </g>
+        {/* Celestial sparkles */}
+        <g stroke="var(--p-accent)" strokeLinecap="round">
+          <path d="M150 9 L150 14 M147.5 11.5 H152.5" strokeWidth="0.9" />
+          <path d="M74 11 L74 15 M72 13 H76" stroke="var(--p-gold)" strokeWidth="0.85" />
+          <circle cx="114" cy="14" r="0.95" fill="var(--p-gold)" stroke="none" opacity="0.8" />
+        </g>
+      </svg>
+    );
+  }
+
+  if (styleId === 'hp-express') {
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="polaroid-chin-art-hp-express"
+        className={`w-full select-none pointer-events-none flex items-center justify-between gap-1.5 px-2 py-1 rounded-[3px] ${className} !h-auto`}
+        style={{
+          border: '1px solid color-mix(in srgb, var(--p-gold) 62%, transparent)',
+          backgroundColor: 'color-mix(in srgb, var(--p-burgundy) 9%, transparent)',
+          boxShadow: 'inset 0 0 0 1px color-mix(in srgb, var(--p-gold) 22%, transparent)',
+        }}
+      >
+        <span
+          className={`inline-flex items-center gap-1 min-w-0 font-extrabold ${
+            compact ? 'tracking-wider text-[8px]' : 'tracking-widest text-[9.5px]'
+          }`}
+          style={{ color: 'var(--p-burgundy)' }}
+        >
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 32 20"
+            fill="none"
+            className="w-5 h-3.5 sm:w-6 sm:h-4 shrink-0"
+          >
+            <circle cx="15" cy="5.5" r="2.2" fill="currentColor" opacity="0.22" />
+            <circle cx="11" cy="4.2" r="2.6" fill="currentColor" opacity="0.15" />
+            <circle cx="6.5" cy="4.8" r="1.8" fill="currentColor" opacity="0.1" />
+            <path d="M2 17.5 H30" stroke="currentColor" strokeWidth="1.15" strokeLinecap="round" />
+            <rect
+              x="6"
+              y="8"
+              width="7"
+              height="7"
+              rx="0.8"
+              stroke="currentColor"
+              strokeWidth="1.1"
+              fill="currentColor"
+              fillOpacity="0.16"
+            />
+            <rect
+              x="13"
+              y="10"
+              width="10"
+              height="5"
+              rx="0.8"
+              stroke="currentColor"
+              strokeWidth="1.1"
+              fill="currentColor"
+              fillOpacity="0.22"
+            />
+            <rect x="18.5" y="6.8" width="2.8" height="3.2" fill="currentColor" />
+            <path d="M23 12.2 L28 15.2 H23" stroke="currentColor" strokeWidth="1.05" strokeLinejoin="round" />
+            <circle cx="9.5" cy="15.8" r="1.8" fill="var(--paper)" stroke="currentColor" strokeWidth="1.1" />
+            <circle cx="15.5" cy="15.8" r="1.8" fill="var(--paper)" stroke="currentColor" strokeWidth="1.1" />
+            <circle cx="20.5" cy="15.8" r="1.5" fill="var(--paper)" stroke="currentColor" strokeWidth="1.1" />
+          </svg>
+          <span className="truncate">{compact ? 'EXPRESS' : 'HOGWARTS EXPRESS'}</span>
+        </span>
+        <span
+          className="shrink-0 font-bold text-[10px] sm:text-[11px] px-2 py-0.5 rounded-full leading-none"
+          style={{
+            fontFamily: 'Georgia, serif',
+            color: 'var(--p-gold)',
+            border: '1px solid color-mix(in srgb, var(--p-gold) 72%, transparent)',
+            boxShadow:
+              'inset 0 0 0 1.5px var(--paper), inset 0 0 0 2.2px color-mix(in srgb, var(--p-gold) 45%, transparent)',
+          }}
+        >
+          9¾
+        </span>
+      </div>
+    );
+  }
+
+  if (styleId === 'poke-ribbon') {
+    return (
+      <svg
+        aria-hidden="true"
+        data-testid="polaroid-chin-art-poke-ribbon"
+        viewBox="0 0 240 62"
+        fill="none"
+        className={`w-full select-none pointer-events-none ${className}`}
+      >
+        <line x1="12" y1="54" x2="88" y2="54" stroke="var(--p-gold)" strokeWidth="0.7" opacity="0.65" />
+        <line x1="152" y1="54" x2="228" y2="54" stroke="var(--p-gold)" strokeWidth="0.7" opacity="0.65" />
+        <g stroke="var(--p-gold)" strokeWidth="0.95" strokeLinecap="round" opacity="0.82">
+          <path d="M22 40 C42 42, 62 38, 82 31" />
+          <path d="M34 40 C30 35, 31 30, 36 30 C38 34, 37 38, 34 40 Z" fill="var(--p-gold)" fillOpacity="0.18" />
+          <path d="M52 38 C49 32, 51 27, 56 28 C57 32, 55 36, 52 38 Z" fill="var(--p-gold)" fillOpacity="0.18" />
+          <path d="M70 34 C68 28, 70 23, 75 25 C75 29, 73 32, 70 34 Z" fill="var(--p-gold)" fillOpacity="0.18" />
+          <path d="M44 41 C45 46, 49 48, 53 46" />
+          <path d="M62 37 C64 42, 68 44, 72 42" />
+        </g>
+        <g stroke="var(--p-gold)" strokeWidth="0.95" strokeLinecap="round" opacity="0.82">
+          <path d="M218 40 C198 42, 178 38, 158 31" />
+          <path d="M206 40 C210 35, 209 30, 204 30 C202 34, 203 38, 206 40 Z" fill="var(--p-gold)" fillOpacity="0.18" />
+          <path d="M188 38 C191 32, 189 27, 184 28 C183 32, 185 36, 188 38 Z" fill="var(--p-gold)" fillOpacity="0.18" />
+          <path d="M170 34 C172 28, 170 23, 165 25 C165 29, 167 32, 170 34 Z" fill="var(--p-gold)" fillOpacity="0.18" />
+          <path d="M196 41 C195 46, 191 48, 187 46" />
+          <path d="M178 37 C176 42, 172 44, 168 42" />
+        </g>
+        <g transform="translate(120 26)">
+          <path
+            d="M-10 11 L-16 30 L-8 26 L-3 31 L-1 13 Z"
+            fill="var(--p-rose)"
+            fillOpacity="0.26"
+            stroke="var(--p-rose)"
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+          <path
+            d="M10 11 L16 30 L8 26 L3 31 L1 13 Z"
+            fill="var(--p-rose)"
+            fillOpacity="0.26"
+            stroke="var(--p-rose)"
+            strokeWidth="1.05"
+            strokeLinejoin="round"
+          />
+          <circle
+            cx="0"
+            cy="0"
+            r="18.5"
+            fill="var(--p-rose)"
+            fillOpacity="0.2"
+            stroke="var(--p-rose)"
+            strokeWidth="1.1"
+            strokeDasharray="3.2 1.8"
+          />
+          <circle cx="0" cy="0" r="15.5" fill="var(--paper)" stroke="var(--p-gold)" strokeWidth="1.15" />
+          <circle
+            cx="0"
+            cy="0"
+            r="12.8"
+            stroke="var(--p-rose)"
+            strokeWidth="0.65"
+            strokeDasharray="1.6 1.8"
+            opacity="0.75"
+          />
+          <path d="M-9.5 0 A9.5 9.5 0 0 1 9.5 0 Z" fill="var(--p-rose)" fillOpacity="0.34" />
+          <circle cx="0" cy="0" r="9.5" stroke="var(--p-ink)" strokeWidth="1.15" />
+          <line x1="-9.5" y1="0" x2="-3.4" y2="0" stroke="var(--p-ink)" strokeWidth="1.2" />
+          <line x1="3.4" y1="0" x2="9.5" y2="0" stroke="var(--p-ink)" strokeWidth="1.2" />
+          <circle cx="0" cy="0" r="3.4" fill="var(--paper)" stroke="var(--p-gold)" strokeWidth="1.15" />
+          <polygon points="0,-2 1.4,0 0,2 -1.4,0" fill="var(--p-gold)" />
+        </g>
+        <g stroke="var(--p-gold)" strokeLinecap="round">
+          <path d="M90 12 L90 17 M87.5 14.5 H92.5" strokeWidth="0.9" />
+          <path d="M150 12 L150 17 M147.5 14.5 H152.5" strokeWidth="0.9" />
+        </g>
+      </svg>
+    );
+  }
+
+  if (styleId === 'poke-instax') {
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="polaroid-chin-art-poke-instax"
+        className={`w-full select-none pointer-events-none flex items-center justify-between gap-2 pt-1.5 ${className} !h-auto`}
+        style={{ borderTop: '1px solid color-mix(in srgb, var(--p-red) 22%, transparent)' }}
+      >
+        <span
+          className={`font-bold tracking-widest truncate opacity-65 ${
+            compact ? 'text-[8px]' : 'text-[9.5px]'
+          }`}
+          style={{ color: 'var(--p-ink)' }}
+        >
+          {compact ? 'POKÉ BALL' : 'INSTAX · POKÉ BALL'}
+        </span>
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 26 26"
+          fill="none"
+          className={compact ? 'w-5 h-5 shrink-0' : 'w-6 h-6 shrink-0'}
+        >
+          <path d="M3 13 A10 10 0 0 1 23 13 Z" fill="var(--p-red)" fillOpacity="0.72" />
+          <circle cx="13" cy="13" r="10" stroke="var(--p-ink)" strokeWidth="1.3" />
+          <line x1="3" y1="13" x2="9.6" y2="13" stroke="var(--p-ink)" strokeWidth="1.35" />
+          <line x1="16.4" y1="13" x2="23" y2="13" stroke="var(--p-ink)" strokeWidth="1.35" />
+          <circle cx="13" cy="13" r="3.4" fill="var(--paper)" stroke="var(--p-ink)" strokeWidth="1.3" />
+          <circle cx="13" cy="13" r="1.3" fill="var(--p-red)" />
+        </svg>
+      </div>
+    );
+  }
+
+  if (styleId === 'poke-moon') {
+    return (
+      <svg
+        aria-hidden="true"
+        data-testid="polaroid-chin-art-poke-moon"
+        viewBox="0 0 240 54"
+        fill="none"
+        className={`w-full select-none pointer-events-none ${className}`}
+      >
+        <line x1="12" y1="27" x2="88" y2="27" stroke="var(--p-silver)" strokeWidth="0.75" opacity="0.55" />
+        <line x1="152" y1="27" x2="228" y2="27" stroke="var(--p-silver)" strokeWidth="0.75" opacity="0.55" />
+        <polygon points="8,27 11,24.5 14,27 11,29.5" fill="var(--p-gold)" opacity="0.8" />
+        <polygon points="226,27 229,24.5 232,27 229,29.5" fill="var(--p-gold)" opacity="0.8" />
+        <g stroke="var(--p-gold)" strokeLinecap="round">
+          <path d="M56 16 V22 M53 19 H59" strokeWidth="0.95" />
+          <path d="M184 16 V22 M181 19 H187" strokeWidth="0.95" />
+          <circle cx="36" cy="36" r="1.1" fill="var(--p-silver)" stroke="none" opacity="0.75" />
+          <circle cx="204" cy="36" r="1.1" fill="var(--p-silver)" stroke="none" opacity="0.75" />
+        </g>
+        <g transform="translate(120 27)">
+          <circle
+            cx="0"
+            cy="0"
+            r="19"
+            stroke="var(--p-silver)"
+            strokeWidth="0.75"
+            strokeDasharray="2 2"
+            opacity="0.7"
+          />
+          <circle
+            cx="0"
+            cy="0"
+            r="15"
+            fill="var(--p-silver)"
+            fillOpacity="0.16"
+            stroke="var(--p-silver)"
+            strokeWidth="1.2"
+          />
+          <path d="M-15 0 A15 15 0 0 1 15 0 Z" fill="var(--p-silver)" fillOpacity="0.18" />
+          <path d="M1.6 -11.5 A5.2 5.2 0 1 0 6.2 -5.2 A4.1 4.1 0 1 1 1.6 -11.5 Z" fill="var(--p-gold)" />
+          <line x1="-15" y1="0" x2="-5" y2="0" stroke="var(--p-silver)" strokeWidth="1.4" />
+          <line x1="5" y1="0" x2="15" y2="0" stroke="var(--p-silver)" strokeWidth="1.4" />
+          <circle cx="0" cy="0" r="5" fill="var(--paper)" stroke="var(--p-gold)" strokeWidth="1.25" />
+          <circle cx="0" cy="0" r="2.2" fill="var(--p-gold)" />
         </g>
       </svg>
     );
