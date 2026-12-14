@@ -18,9 +18,11 @@ describe('ambientAudio recorder & player', () => {
     delete (globalThis as any).MediaRecorder;
   });
 
-  it('validates safe base64 audio data URLs and rejects non-audio or javascript URLs', () => {
+  it('validates safe base64 audio data URLs including browser MIME parameters with spaces and quotes', () => {
     expect(isSafeAudioDataUrl('data:audio/webm;codecs=opus;base64,GkXfo59ChoEB')).toBe(true);
     expect(isSafeAudioDataUrl('data:audio/mp4;base64,AAAAIGZ0eXA=')).toBe(true);
+    expect(isSafeAudioDataUrl('data:audio/ogg; codecs=opus;base64,GkXfo59ChoEB')).toBe(true);
+    expect(isSafeAudioDataUrl('data:audio/mp4; codecs="mp4a.40.2";base64,AAAAIGZ0eXA=')).toBe(true);
     expect(isSafeAudioDataUrl('javascript:alert(1)')).toBe(false);
     expect(isSafeAudioDataUrl('data:text/html;base64,PHNjcmlwdD4=')).toBe(false);
   });
@@ -134,5 +136,47 @@ describe('ambientAudio recorder & player', () => {
     expect(playMock).toHaveBeenCalledTimes(1);
     handle!.stop();
     expect(pauseMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('suppresses onAutoComplete when cancel() is called while async stop/encoding is already in flight', async () => {
+    const stopTrack = vi.fn();
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: {
+        getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: stopTrack }] }),
+      },
+    });
+
+    const stopHolder: { trigger?: () => void } = {};
+    class SlowStopRecorder {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: ((e: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3])], { type: 'audio/webm' }) });
+        stopHolder.trigger = () => this.onstop?.();
+      }
+    }
+    (globalThis as any).MediaRecorder = SlowStopRecorder;
+
+    const onAutoComplete = vi.fn();
+    const session = await startAmbientRecording({ onAutoComplete });
+    expect(session).not.toBeNull();
+
+    // Reach 5.0s auto-stop while MediaRecorder.onstop has not fired yet
+    vi.advanceTimersByTime(5010);
+    // Cancel mid-flight (e.g. user switches cards before onstop finishes)
+    session!.cancel();
+    stopHolder.trigger?.();
+    await vi.advanceTimersByTimeAsync(50);
+
+    expect(onAutoComplete).not.toHaveBeenCalled();
+    expect(stopTrack).toHaveBeenCalled();
   });
 });

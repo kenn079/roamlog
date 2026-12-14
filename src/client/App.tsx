@@ -486,7 +486,7 @@ export function App(): React.ReactElement {
       }
     }
     const updated = await api.updateFootprint(id, patch);
-    setSelectedFootprint(updated);
+    setSelectedFootprint((curr) => (curr && curr.id === id ? updated : curr));
     setSelectedFootprintStack((prev) => prev.map((item) => (item.id === id ? updated : item)));
     await loadAll(filter);
     if (firebaseUser) {

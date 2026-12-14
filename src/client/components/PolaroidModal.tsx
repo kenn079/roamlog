@@ -93,6 +93,10 @@ export function PolaroidModal({
   );
 
   const rotatorRef = React.useRef<HTMLDivElement | null>(null);
+  const backdropPointerDownRef = React.useRef(false);
+  const extensionsCacheRef = React.useRef<
+    Map<string, { updatedAt: string; extensions: Record<string, unknown> }>
+  >(new Map());
   const flipGestureRef = React.useRef<{
     source: 'pointer' | 'touch';
     startX: number;
@@ -104,6 +108,18 @@ export function PolaroidModal({
   const [liveFlipAngle, setLiveFlipAngle] = useState<number | null>(null);
   const [markerActive, setMarkerActive] = useState(false);
   const [backRecording, setBackRecording] = useState(false);
+
+  // Sync per-footprint extensions cache from props so sequential/unmount back commits never clobber sibling fields
+  for (const item of stackItems) {
+    const propStamp = item.updatedAt || item.createdAt || '';
+    const cached = extensionsCacheRef.current.get(item.id);
+    if (!cached || (propStamp && propStamp > cached.updatedAt)) {
+      extensionsCacheRef.current.set(item.id, {
+        updatedAt: propStamp,
+        extensions: item.extensions || {},
+      });
+    }
+  }
 
   const [photoIndex, setPhotoIndex] = useState(0);
   const [photoMetricsMap, setPhotoMetricsMap] = useState<Record<string, PhotoFrameMetrics>>({});
@@ -244,18 +260,46 @@ export function PolaroidModal({
       backPatch: Partial<Pick<PolaroidBackExtension, 'strokes' | 'ambientAudio'>>
     ) => {
       if (!onUpdate) return;
-      const target =
-        stackItems.find((item) => item.id === targetFootprintId) ?? activeFootprint;
-      const nextExtensions = mergePolaroidBackIntoExtensions(target.extensions, backPatch);
+      const cached = extensionsCacheRef.current.get(targetFootprintId);
+      const fromStack = stackItems.find((item) => item.id === targetFootprintId);
+      const baseExtensions = cached?.extensions ?? fromStack?.extensions ?? {};
+      const nextExtensions = mergePolaroidBackIntoExtensions(baseExtensions, backPatch);
+      const backUpdatedAt =
+        ((nextExtensions.polaroidBack as PolaroidBackExtension | undefined)?.updatedAt) ||
+        new Date().toISOString();
+      extensionsCacheRef.current.set(targetFootprintId, {
+        updatedAt: backUpdatedAt,
+        extensions: nextExtensions,
+      });
       void onUpdate(targetFootprintId, { extensions: nextExtensions });
     },
-    [onUpdate, stackItems, activeFootprint]
+    [onUpdate, stackItems]
   );
 
   function isInteractiveTarget(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false;
     return Boolean(target.closest('button, input, textarea, select, label, a'));
   }
+
+  const windowPointerHandlersRef = React.useRef<{
+    move: (e: PointerEvent) => void;
+    up: (e: PointerEvent) => void;
+  } | null>(null);
+
+  const detachWindowPointerListeners = React.useCallback(() => {
+    const handlers = windowPointerHandlersRef.current;
+    if (!handlers) return;
+    window.removeEventListener('pointermove', handlers.move);
+    window.removeEventListener('pointerup', handlers.up);
+    window.removeEventListener('pointercancel', handlers.up);
+    windowPointerHandlersRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      detachWindowPointerListeners();
+    };
+  }, [detachWindowPointerListeners]);
 
   function startFlipGesture(
     source: 'pointer' | 'touch',
@@ -273,6 +317,18 @@ export function PolaroidModal({
       startTime: Date.now(),
       locked: null,
     };
+    if (source === 'pointer') {
+      detachWindowPointerListeners();
+      const onWinMove = (ev: PointerEvent) => moveFlipGesture('pointer', ev.clientX, ev.clientY);
+      const onWinUp = (ev: PointerEvent) => {
+        endFlipGesture('pointer', ev.clientX);
+        detachWindowPointerListeners();
+      };
+      windowPointerHandlersRef.current = { move: onWinMove, up: onWinUp };
+      window.addEventListener('pointermove', onWinMove);
+      window.addEventListener('pointerup', onWinUp);
+      window.addEventListener('pointercancel', onWinUp);
+    }
   }
 
   function moveFlipGesture(source: 'pointer' | 'touch', clientX: number, clientY: number) {
@@ -317,6 +373,7 @@ export function PolaroidModal({
 
   function handleRotatorPointerUp(e: React.PointerEvent<HTMLDivElement>) {
     endFlipGesture('pointer', e.clientX);
+    detachWindowPointerListeners();
   }
 
   function handleRotatorTouchStart(e: React.TouchEvent<HTMLDivElement>) {
@@ -339,6 +396,11 @@ export function PolaroidModal({
       return;
     }
     endFlipGesture('touch', t.clientX);
+  }
+
+  function handleRotatorTouchCancel() {
+    flipGestureRef.current = null;
+    setLiveFlipAngle(null);
   }
 
   const activePhotos = editing ? editPhotos : activeFootprint.photos;
@@ -484,7 +546,16 @@ export function PolaroidModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm p-4 overflow-y-auto"
-      onClick={onClose}
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = backdropPointerDownRef.current;
+        backdropPointerDownRef.current = false;
+        if (e.target === e.currentTarget && startedOnBackdrop) {
+          onClose();
+        }
+      }}
     >
       <div
         data-testid="polaroid-modal-wrapper"
@@ -583,9 +654,11 @@ export function PolaroidModal({
               onTouchStart={handleRotatorTouchStart}
               onTouchMove={handleRotatorTouchMove}
               onTouchEnd={handleRotatorTouchEnd}
+              onTouchCancel={handleRotatorTouchCancel}
               style={{
                 transformStyle: 'preserve-3d',
                 transform: `rotateY(${currentFlipAngle}deg)`,
+                touchAction: !editing && !markerActive ? 'pan-y' : 'auto',
                 transition: isDraggingFlip
                   ? 'none'
                   : 'transform 0.52s cubic-bezier(0.22, 1.12, 0.36, 1)',
@@ -605,7 +678,7 @@ export function PolaroidModal({
                   activePolaroidStyle !== 'classic' && !editing ? 'pb-4' : 'pb-7'
                 } border border-line transition-transform duration-200 overflow-hidden ${
                   editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
-                }`}
+                } ${isFlippedToBack && !editing ? 'pointer-events-none' : ''}`}
               >
                 {/* Dynamic 3D Specular Sheen on Front */}
                 {!editing && (

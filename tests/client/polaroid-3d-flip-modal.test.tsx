@@ -273,4 +273,204 @@ describe('PolaroidModal 3D flip, blank marker canvas & 5s ambient audio', () => 
     expect(onUpdate).toHaveBeenCalledWith('fp-a', expect.any(Object));
     expect(screen.getByTestId('polaroid-3d-rotator')).toHaveAttribute('data-face', 'front');
   });
+
+  it('preserves sequential back edits (stroke + immediate delete audio) even before parent props refresh', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      stroke: vi.fn(),
+    } as any);
+
+    const onUpdate = vi.fn();
+    const fpWithAudio = makeFp('fp-seq', '連續編輯', {
+      polaroidStyle: 'classic',
+      polaroidBack: {
+        strokes: [],
+        ambientAudio: {
+          dataUrl: 'data:audio/webm;base64,CQgH',
+          mimeType: 'audio/webm',
+          durationSec: 2.5,
+          recordedAt: '2026-12-14T09:00:00.000Z',
+        },
+        updatedAt: '2026-12-14T09:00:00.000Z',
+      },
+    });
+
+    render(
+      <PolaroidModal footprint={fpWithAudio} onClose={() => {}} onDelete={() => {}} onUpdate={onUpdate} />
+    );
+    fireEvent.click(screen.getByRole('button', { name: '翻到背面' }));
+    fireEvent.click(screen.getByRole('button', { name: '拔開馬克筆' }));
+
+    const canvas = screen.getByTestId('polaroid-marker-canvas');
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 60, clientY: 80 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 160, clientY: 120 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 160, clientY: 120 });
+
+    // Cap pen (flushes stroke commit #1) and immediately delete audio before parent prop refreshes
+    fireEvent.click(screen.getByRole('button', { name: '蓋上筆蓋' }));
+    fireEvent.click(screen.getByRole('button', { name: '刪除環境音' }));
+
+    expect(onUpdate).toHaveBeenCalledTimes(2);
+    const secondPatch = onUpdate.mock.calls[1][1];
+    expect(secondPatch.extensions.polaroidStyle).toBe('classic');
+    expect(secondPatch.extensions.polaroidBack.ambientAudio).toBeNull();
+    expect(secondPatch.extensions.polaroidBack.strokes).toHaveLength(1);
+  });
+
+  it('does not bleed card A async audio recording onto card B when switching stack cards mid-encoding', async () => {
+    Object.defineProperty(navigator, 'mediaDevices', {
+      configurable: true,
+      value: { getUserMedia: vi.fn().mockResolvedValue({ getTracks: () => [{ stop: vi.fn() }] }) },
+    });
+    const stopHolder: { release?: () => void } = {};
+    class DeferredRecorder {
+      static isTypeSupported = () => true;
+      state = 'inactive';
+      mimeType = 'audio/webm';
+      ondataavailable: any = null;
+      onstop: any = null;
+      start() {
+        this.state = 'recording';
+      }
+      stop() {
+        this.state = 'inactive';
+        this.ondataavailable?.({ data: new Blob([new Uint8Array([5, 6, 7])], { type: 'audio/webm' }) });
+        stopHolder.release = () => this.onstop?.();
+      }
+    }
+    (globalThis as any).MediaRecorder = DeferredRecorder;
+
+    const stack = [makeFp('fp-rec-a', '卡片A'), makeFp('fp-rec-b', '卡片B')];
+    const onUpdate = vi.fn();
+    render(
+      <PolaroidModal
+        footprint={stack[0]}
+        stack={stack}
+        onClose={() => {}}
+        onDelete={() => {}}
+        onUpdate={onUpdate}
+      />
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: '翻到背面' }));
+    const backFace = screen.getByTestId('polaroid-back-face');
+    fireEvent.pointerDown(backFace, { pointerId: 1, clientX: 150, clientY: 200 });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(420);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900);
+    });
+    // Release pointer on card A, starting async stopAndSave
+    fireEvent.pointerUp(backFace, { pointerId: 1, clientX: 150, clientY: 200 });
+    // Immediately switch to card B before card A's recorder finishes onstop/encoding
+    fireEvent.click(screen.getByRole('button', { name: /^下一張拍立得$/ }));
+    // Now finish card A's encoding
+    await act(async () => {
+      stopHolder.release?.();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    // Card A's audio saved to fp-rec-a, but card B's badge must NOT display card A's audio!
+    expect(onUpdate).toHaveBeenCalledWith('fp-rec-a', expect.any(Object));
+    expect(screen.getByTestId('ambient-audio-badge')).toHaveTextContent('長按背面錄下 5s 環境音');
+  });
+
+  it('completes 3D flip on off-card backdrop release without closing modal, enforces pan-y, and disables pointer-events on hidden face', () => {
+    const onClose = vi.fn();
+    const { container } = render(
+      <PolaroidModal footprint={makeFp()} onClose={onClose} onDelete={() => {}} onUpdate={vi.fn()} />
+    );
+
+    const backdrop = container.firstElementChild as HTMLElement;
+    const rotator = screen.getByTestId('polaroid-3d-rotator');
+    const frontCard = screen.getByTestId('polaroid-modal-card');
+    const backFace = screen.getByTestId('polaroid-back-face');
+
+    expect(rotator.style.touchAction).toBe('pan-y');
+    expect(backFace.className).toContain('pointer-events-none');
+    expect(frontCard.className).not.toContain('pointer-events-none');
+
+    // Drag starts on card, moves past edge, and releases on window/backdrop followed by backdrop click
+    fireEvent.pointerDown(frontCard, { pointerId: 7, clientX: 280, clientY: 160 });
+    fireEvent.pointerMove(window, { pointerId: 7, clientX: 120, clientY: 162 });
+    fireEvent.pointerUp(window, { pointerId: 7, clientX: 120, clientY: 162 });
+    fireEvent.click(backdrop);
+
+    expect(onClose).not.toHaveBeenCalled();
+    expect(rotator).toHaveAttribute('data-face', 'back');
+    expect(frontCard.className).toContain('pointer-events-none');
+    expect(backFace.className).not.toContain('pointer-events-none');
+  });
+
+  it('does not re-open closed PolaroidModal in App when flushed stroke save resolves asynchronously after close', async () => {
+    vi.useRealTimers();
+    if (!window.URL.createObjectURL) {
+      window.URL.createObjectURL = () => 'blob:mock';
+    }
+    const { api } = await import('../../src/client/lib/api');
+    const fp = makeFp('fp-app-close', '鎌倉海岸');
+
+    let resolveUpdate!: (val: Footprint) => void;
+    const deferredUpdate = new Promise<Footprint>((resolve) => {
+      resolveUpdate = resolve;
+    });
+
+    vi.spyOn(api, 'getStats').mockResolvedValue({
+      countryCount: 1,
+      cityCount: 1,
+      visitedCountryCodes: ['JP'],
+      years: ['2026'],
+    });
+    vi.spyOn(api, 'listCompanions').mockResolvedValue([]);
+    vi.spyOn(api, 'listFootprints').mockResolvedValue([fp]);
+    vi.spyOn(api, 'listTrips').mockResolvedValue([]);
+    vi.spyOn(api, 'listWishes').mockResolvedValue([]);
+    vi.spyOn(api, 'getWishStats').mockResolvedValue({ totalCount: 0, unfulfilledCount: 0 });
+    vi.spyOn(api, 'updateFootprint').mockReturnValue(deferredUpdate);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      stroke: vi.fn(),
+    } as any);
+
+    const { App } = await import('../../src/client/App');
+    render(<App />);
+
+    // Open Polaroid tab and open the PolaroidModal
+    fireEvent.click(await screen.findByRole('button', { name: /拍立得/ }));
+    fireEvent.click(await screen.findByText('鎌倉海岸'));
+    expect(await screen.findByTestId('polaroid-3d-rotator')).toBeInTheDocument();
+
+    // Flip to back, uncap marker, draw one stroke, then immediately close modal
+    fireEvent.click(screen.getByRole('button', { name: '翻到背面' }));
+    fireEvent.click(screen.getByRole('button', { name: '拔開馬克筆' }));
+    const canvas = screen.getByTestId('polaroid-marker-canvas');
+    fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 60, clientY: 70 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 130, clientY: 95 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 130, clientY: 95 });
+
+    fireEvent.click(screen.getByRole('button', { name: '關閉卡片' }));
+    expect(screen.queryByTestId('polaroid-3d-rotator')).not.toBeInTheDocument();
+
+    // Now resolve the flushed async updateFootprint
+    await act(async () => {
+      resolveUpdate({ ...fp, updatedAt: '2026-12-14T10:00:00.000Z' });
+      await deferredUpdate;
+    });
+
+    // Modal MUST remain closed!
+    expect(screen.queryByTestId('polaroid-3d-rotator')).not.toBeInTheDocument();
+  });
 });

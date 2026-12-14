@@ -51,7 +51,7 @@ export function selectSupportedAudioMimeType(): string {
 
 export function isSafeAudioDataUrl(dataUrl: string): boolean {
   if (!dataUrl || typeof dataUrl !== 'string') return false;
-  return /^data:audio\/(webm|mp4|ogg|mpeg|wav|aac|x-m4a)(;[a-z0-9=.-]+)*;base64,[a-z0-9+/=\s]+$/i.test(
+  return /^data:audio\/(webm|mp4|ogg|mpeg|wav|aac|x-m4a)(;\s*[a-z0-9-]+=(?:[a-z0-9._-]+|"[a-z0-9._-]+"))*;base64,[a-z0-9+/=\s]+$/i.test(
     dataUrl.trim()
   );
 }
@@ -154,6 +154,7 @@ export async function startAmbientRecording(
   const chunks: Blob[] = [];
   const startedAtMs = Date.now();
   let settled = false;
+  let aborted = false;
   let finalizePromise: Promise<PolaroidAmbientAudio | null> | null = null;
   let progressInterval: ReturnType<typeof setInterval> | null = null;
   let autoStopTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -176,7 +177,14 @@ export async function startAmbientRecording(
   };
 
   const finalize = (mode: 'save' | 'cancel'): Promise<PolaroidAmbientAudio | null> => {
-    if (finalizePromise) return finalizePromise;
+    if (mode === 'cancel') {
+      aborted = true;
+      clearTimers();
+      stopStreamTracks(stream);
+    }
+    if (finalizePromise) {
+      return mode === 'cancel' ? Promise.resolve(null) : finalizePromise;
+    }
     settled = true;
     clearTimers();
 
@@ -185,7 +193,7 @@ export async function startAmbientRecording(
     finalizePromise = new Promise<PolaroidAmbientAudio | null>((resolve) => {
       const finish = async () => {
         stopStreamTracks(stream);
-        if (mode === 'cancel') {
+        if (mode === 'cancel' || aborted) {
           resolve(null);
           return;
         }
@@ -202,6 +210,10 @@ export async function startAmbientRecording(
           const resolvedMime = recorder.mimeType || preferredMime || chunks[0]?.type || 'audio/webm';
           const mergedBlob = new Blob(chunks, { type: resolvedMime });
           const dataUrl = await blobToAudioDataUrl(mergedBlob, resolvedMime);
+          if (aborted) {
+            resolve(null);
+            return;
+          }
           if (!isSafeAudioDataUrl(dataUrl)) {
             onError?.('recorder-failed', '音訊格式不相容，請再試一次');
             resolve(null);
@@ -222,7 +234,9 @@ export async function startAmbientRecording(
             recordedAt: new Date().toISOString(),
           });
         } catch {
-          onError?.('recorder-failed', '音訊儲存失敗，請重試');
+          if (!aborted) {
+            onError?.('recorder-failed', '音訊儲存失敗，請重試');
+          }
           resolve(null);
         }
       };
@@ -254,16 +268,16 @@ export async function startAmbientRecording(
   }
 
   progressInterval = setInterval(() => {
-    if (settled) return;
+    if (settled || aborted) return;
     const elapsed = Math.min(MAX_AMBIENT_DURATION_SEC, (Date.now() - startedAtMs) / 1000);
     onProgress?.(elapsed);
   }, 50);
 
   autoStopTimeout = setTimeout(() => {
-    if (settled) return;
+    if (settled || aborted) return;
     onProgress?.(MAX_AMBIENT_DURATION_SEC);
     void finalize('save').then((audio) => {
-      if (audio) {
+      if (audio && !aborted) {
         onAutoComplete?.(audio);
       }
     });

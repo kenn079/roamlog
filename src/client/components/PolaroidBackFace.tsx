@@ -90,6 +90,8 @@ export function PolaroidBackFace({
   const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const onCommitRef = useRef(onCommitBackPatch);
   onCommitRef.current = onCommitBackPatch;
+  const currentFootprintIdRef = useRef(footprintId);
+  currentFootprintIdRef.current = footprintId;
 
   const holdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const holdOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -380,23 +382,27 @@ export function PolaroidBackFace({
       },
       onAutoComplete: (audio) => {
         recordingSessionRef.current = null;
-        setIsRecording(false);
-        setRecordElapsedSec(0);
-        onRecordingChange?.(false);
-        setLocalAudio(audio);
+        if (currentFootprintIdRef.current === targetFpId) {
+          setIsRecording(false);
+          setRecordElapsedSec(0);
+          onRecordingChange?.(false);
+          setLocalAudio(audio);
+        }
         onCommitRef.current(targetFpId, { ambientAudio: audio });
       },
       onError: (_code, messageZh) => {
         recordingSessionRef.current = null;
-        setIsRecording(false);
-        setRecordElapsedSec(0);
-        onRecordingChange?.(false);
-        showTransientStatus(messageZh);
+        if (currentFootprintIdRef.current === targetFpId) {
+          setIsRecording(false);
+          setRecordElapsedSec(0);
+          onRecordingChange?.(false);
+          showTransientStatus(messageZh);
+        }
       },
     }).then((session) => {
       recordingStartingRef.current = false;
       if (!session) return;
-      if (recordingCancelledBeforeStartRef.current) {
+      if (recordingCancelledBeforeStartRef.current || currentFootprintIdRef.current !== targetFpId) {
         session.cancel();
         return;
       }
@@ -458,12 +464,28 @@ export function PolaroidBackFace({
       const capturedFpId = footprintId;
       void activeSession.stopAndSave().then((saved) => {
         if (saved) {
-          setLocalAudio(saved);
+          if (currentFootprintIdRef.current === capturedFpId) {
+            setLocalAudio(saved);
+          }
           onCommitRef.current(capturedFpId, { ambientAudio: saved });
         }
       });
     }
   }
+
+  // Ensure off-card pointer release ends an active hold-to-record session
+  const releaseRef = useRef(handleBackPointerRelease);
+  releaseRef.current = handleBackPointerRelease;
+  useEffect(() => {
+    if (!isRecording) return;
+    const onWinUp = () => releaseRef.current();
+    window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
+    return () => {
+      window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
+    };
+  }, [isRecording]);
 
   function handleBackTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
     if (!isVisible || markerActive || isRecording) return;
@@ -520,7 +542,11 @@ export function PolaroidBackFace({
         backgroundSize: '10px 10px, 100% 100%',
       }}
       className={`absolute inset-0 z-10 w-full h-full rounded-sm border border-[#e3dac7] text-[#2f2a24] shadow-xl overflow-hidden flex flex-col justify-between select-none ${
-        markerActive ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
+        !isVisible
+          ? 'pointer-events-none'
+          : markerActive
+            ? 'cursor-crosshair'
+            : 'cursor-grab active:cursor-grabbing'
       }`}
     >
       {/* Dynamic 3D Paper Sheen */}
@@ -544,9 +570,9 @@ export function PolaroidBackFace({
         onPointerMove={handleCanvasPointerMove}
         onPointerUp={finishCanvasStroke}
         onPointerCancel={finishCanvasStroke}
-        style={{ touchAction: markerActive ? 'none' : 'auto' }}
+        style={{ touchAction: markerActive && isVisible ? 'none' : 'auto' }}
         className={`absolute inset-0 w-full h-full z-10 ${
-          markerActive ? 'pointer-events-auto' : 'pointer-events-none'
+          markerActive && isVisible ? 'pointer-events-auto' : 'pointer-events-none'
         }`}
       />
 
@@ -554,7 +580,7 @@ export function PolaroidBackFace({
       <div className="relative z-20 p-3 flex items-center justify-between gap-2 pointer-events-none">
         <div
           data-testid="ambient-audio-badge"
-          className={`pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all max-w-[66%] ${
+          className={`${isVisible ? 'pointer-events-auto' : 'pointer-events-none'} inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold transition-all max-w-[66%] ${
             isPlaying
               ? 'bg-[#f2722b] text-white shadow-sm ring-4 ring-[#f2722b]/20'
               : localAudio
@@ -587,7 +613,9 @@ export function PolaroidBackFace({
           )}
         </div>
 
-        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+        <div
+          className={`${isVisible ? 'pointer-events-auto' : 'pointer-events-none'} flex items-center gap-1.5 shrink-0`}
+        >
           <button
             type="button"
             aria-label={markerActive ? '蓋上筆蓋' : '拔開馬克筆'}
