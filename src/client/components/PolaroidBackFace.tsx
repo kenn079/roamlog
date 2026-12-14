@@ -102,6 +102,7 @@ export function PolaroidBackFace({
 
   const [localStrokes, setLocalStrokes] = useState<PolaroidMarkerStroke[]>(backData.strokes);
   const [localAudio, setLocalAudio] = useState<PolaroidAmbientAudio | null>(backData.ambientAudio);
+  const [canRestoreCleared, setCanRestoreCleared] = useState(false);
   const [selectedColor, setSelectedColor] = useState<PolaroidMarkerColor>(
     surface.defaultMarkerColor
   );
@@ -145,6 +146,8 @@ export function PolaroidBackFace({
   const statusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const rippleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTouchTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
+  const lastTouchDoubleTapAtRef = useRef<number>(0);
+  const clearedBackupRef = useRef<PolaroidMarkerStroke[] | null>(null);
 
   const flushPendingStrokes = useCallback(() => {
     if (commitTimerRef.current !== null) {
@@ -215,6 +218,8 @@ export function PolaroidBackFace({
     setLocalStrokes(backData.strokes);
     setLocalAudio(backData.ambientAudio);
     activeDraftPointsRef.current = null;
+    clearedBackupRef.current = null;
+    setCanRestoreCleared(false);
     return () => {
       flushPendingStrokes();
       cancelHoldAndRecording();
@@ -357,13 +362,24 @@ export function PolaroidBackFace({
       widthRatio: selectedWidthRatio,
       path,
     });
+    clearedBackupRef.current = null;
+    setCanRestoreCleared(false);
     setLocalStrokes(nextStrokes);
     scheduleStrokeCommit(footprintId, nextStrokes);
   }
 
   function handleUndoStroke(e: React.MouseEvent) {
     e.stopPropagation();
-    if (localStrokes.length === 0) return;
+    if (localStrokes.length === 0) {
+      if (clearedBackupRef.current && clearedBackupRef.current.length > 0) {
+        const restored = clearedBackupRef.current;
+        clearedBackupRef.current = null;
+        setCanRestoreCleared(false);
+        setLocalStrokes(restored);
+        scheduleStrokeCommit(footprintId, restored);
+      }
+      return;
+    }
     const nextStrokes = localStrokes.slice(0, -1);
     setLocalStrokes(nextStrokes);
     scheduleStrokeCommit(footprintId, nextStrokes);
@@ -372,6 +388,8 @@ export function PolaroidBackFace({
   function handleClearStrokes(e: React.MouseEvent) {
     e.stopPropagation();
     if (localStrokes.length === 0) return;
+    clearedBackupRef.current = localStrokes;
+    setCanRestoreCleared(true);
     setLocalStrokes([]);
     scheduleStrokeCommit(footprintId, []);
   }
@@ -536,6 +554,7 @@ export function PolaroidBackFace({
       Math.hypot(touch.clientX - prev.x, touch.clientY - prev.y) < 28
     ) {
       lastTouchTapRef.current = null;
+      lastTouchDoubleTapAtRef.current = now;
       triggerPlayback();
     } else {
       lastTouchTapRef.current = { time: now, x: touch.clientX, y: touch.clientY };
@@ -566,14 +585,21 @@ export function PolaroidBackFace({
       onPointerUp={handleBackPointerRelease}
       onPointerCancel={handleBackPointerRelease}
       onDoubleClick={(e) => {
-        if ((e.target as HTMLElement | null)?.closest('button')) return;
+        if ((e.target as HTMLElement | null)?.closest('button, [data-testid="ambient-audio-badge"]')) {
+          return;
+        }
+        if (Date.now() - lastTouchDoubleTapAtRef.current < 450) {
+          return;
+        }
         triggerPlayback();
       }}
+      onContextMenu={(e) => e.preventDefault()}
       onTouchEnd={handleBackTouchEnd}
       style={{
         transform: 'rotateY(180deg)',
         backfaceVisibility: 'hidden',
         WebkitBackfaceVisibility: 'hidden',
+        WebkitTouchCallout: 'none',
         backgroundColor: surface.backgroundColor,
         backgroundImage: `radial-gradient(${surface.grainColor} 1px, transparent 0), ${surface.gradientOverlay}`,
         backgroundSize: '10px 10px, 100% 100%',
@@ -620,12 +646,34 @@ export function PolaroidBackFace({
         {localAudio ? (
           <div
             data-testid="ambient-audio-badge"
-            className={`${isVisible ? 'pointer-events-auto' : 'pointer-events-none'} inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums transition-all ${
+            role="button"
+            tabIndex={isVisible ? 0 : -1}
+            aria-label={isPlaying ? '停止播放環境音' : '播放環境音'}
+            title={isPlaying ? '點擊停止播放' : '點擊播放環境音'}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (isRecording) return;
+              if (isPlaying) {
+                stopPlayback();
+              } else {
+                triggerPlayback();
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                if (isRecording) return;
+                if (isPlaying) stopPlayback();
+                else triggerPlayback();
+              }
+            }}
+            className={`${isVisible ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none'} inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold tabular-nums transition-all ${
               isPlaying
                 ? 'bg-[#f2722b] text-white shadow-sm ring-4 ring-[#f2722b]/25'
                 : surface.isDark
-                  ? 'bg-white/14 text-white/92 backdrop-blur-xs'
-                  : 'bg-[#f2722b]/14 text-[#b84c12]'
+                  ? 'bg-white/14 text-white/92 hover:bg-white/22 backdrop-blur-xs'
+                  : 'bg-[#f2722b]/14 text-[#b84c12] hover:bg-[#f2722b]/22'
             }`}
           >
             <Volume2 className={`w-3.5 h-3.5 shrink-0 ${isPlaying ? 'animate-pulse' : ''}`} />
@@ -844,7 +892,7 @@ export function PolaroidBackFace({
               type="button"
               aria-label="復原上一筆"
               onClick={handleUndoStroke}
-              disabled={localStrokes.length === 0}
+              disabled={localStrokes.length === 0 && !canRestoreCleared}
               className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold disabled:opacity-35 transition cursor-pointer ${
                 surface.isDark
                   ? 'bg-white/12 hover:bg-white/20 text-white'

@@ -593,11 +593,23 @@ export const api = {
         const idx = store.trips.findIndex((t) => t.id === id);
         if (idx === -1) throw new Error('Trip not found');
         const prev = store.trips[idx];
+        const nextStartDate = patch.startDate !== undefined ? patch.startDate : prev.startDate;
+        const nextDays =
+          patch.startDate !== undefined && patch.startDate !== prev.startDate
+            ? prev.days.map((d) => {
+                if (nextStartDate && /^\d{4}-\d{2}-\d{2}$/.test(nextStartDate)) {
+                  const dt = new Date(`${nextStartDate}T00:00:00Z`);
+                  dt.setUTCDate(dt.getUTCDate() + (d.dayNumber - 1));
+                  return { ...d, date: dt.toISOString().slice(0, 10) };
+                }
+                return { ...d, date: null };
+              })
+            : prev.days;
         store.trips[idx] = {
           ...prev,
           title: patch.title ?? prev.title,
           coverPhoto: patch.coverPhoto !== undefined ? patch.coverPhoto : prev.coverPhoto,
-          startDate: patch.startDate !== undefined ? patch.startDate : prev.startDate,
+          startDate: nextStartDate,
           endDate: patch.endDate !== undefined ? patch.endDate : prev.endDate,
           status: patch.status ?? prev.status,
           companions:
@@ -605,6 +617,7 @@ export const api = {
               ? store.companions.filter((c) => patch.companionIds!.includes(c.id))
               : prev.companions,
           summaryNote: patch.summaryNote ?? prev.summaryNote,
+          days: nextDays,
           updatedAt: new Date().toISOString(),
         };
         await writeLocalStore(store);

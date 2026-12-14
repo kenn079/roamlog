@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Upload, MapPin, Check, AlertCircle, Search, Pencil } from 'lucide-react';
 import { extractPhotoMetadata, type ParsedPhotoDraft } from '../lib/exif';
+import { formatLocalDate } from '../lib/dateUtils';
 import { api } from '../lib/api';
 import { findMatchingTripDay } from '../lib/tripDateMatch';
 import type { Companion, Coordinates, Trip, WeatherInfo } from '../../shared/types';
@@ -43,17 +44,37 @@ export function RetroImportModal({
   const [drafts, setDrafts] = useState<EnrichedDraft[]>([]);
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
   const [selectedCompanionIds, setSelectedCompanionIds] = useState<string[]>([]);
   const [selectedTripId, setSelectedTripId] = useState<string>('');
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !importing) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose, importing]);
+
   async function handleFilesSelected(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
     if (!files.length) return;
+    setStatusError(null);
     setParsing(true);
     try {
       const results: EnrichedDraft[] = [];
+      const skippedHeic: string[] = [];
       for (const file of files) {
-        const meta = await extractPhotoMetadata(file, file.name);
+        let meta: ParsedPhotoDraft;
+        try {
+          meta = await extractPhotoMetadata(file, file.name);
+        } catch (err) {
+          if (err instanceof Error && err.message === 'HEIC_UNSUPPORTED') {
+            skippedHeic.push(file.name);
+          }
+          continue;
+        }
         let countryCode = '';
         let countryName = '';
         let cityName = '';
@@ -63,7 +84,7 @@ export function RetroImportModal({
           try {
             const enriched = await api.enrich(
               meta.coordinates,
-              meta.visitedAt || new Date().toISOString().slice(0, 10)
+              meta.visitedAt || formatLocalDate()
             );
             weather = enriched.weather;
             if (enriched.geo) {
@@ -89,6 +110,11 @@ export function RetroImportModal({
           locationResults: [],
           locationSearchEmpty: false,
         });
+      }
+      if (skippedHeic.length > 0) {
+        setStatusError(
+          `部分 HEIC 照片無法在此瀏覽器直接解析（${skippedHeic.join('、')}），建議先轉成 JPG 後匯入。`
+        );
       }
       setDrafts((prev) => [...prev, ...results]);
     } finally {
@@ -132,7 +158,7 @@ export function RetroImportModal({
     try {
       const enriched = await api.enrich(
         place.coordinates,
-        draft.visitedAt || new Date().toISOString().slice(0, 10)
+        draft.visitedAt || formatLocalDate()
       );
       setDrafts((prev) =>
         prev.map((d) =>
@@ -156,54 +182,76 @@ export function RetroImportModal({
     setDrafts((prev) => prev.map((d) => (d.id === id ? { ...d, ...patch } : d)));
   }
 
+  function removeDraft(id: string) {
+    setDrafts((prev) => prev.filter((d) => d.id !== id));
+  }
+
   async function handleBatchImport() {
     const validDrafts = drafts.filter((d) => d.coordinates !== null);
     if (!validDrafts.length) return;
+    setStatusError(null);
     setImporting(true);
+    const succeededIds = new Set<string>();
+    const failedTitles: string[] = [];
     try {
       const selectedTrip = trips.find((t) => t.id === selectedTripId) ?? null;
       for (const d of validDrafts) {
-        const visitDate = d.visitedAt || new Date().toISOString().slice(0, 10);
-        const uploadedPhoto = d.dataUrl
-          ? await api.uploadPhoto(d.dataUrl, d.suggestedTitle, d.visitedAt ?? undefined)
-          : null;
-        const matchedDay = selectedTrip
-          ? findMatchingTripDay(selectedTrip, visitDate) ?? selectedTrip.days[0] ?? null
-          : null;
+        try {
+          const visitDate = d.visitedAt || formatLocalDate();
+          const uploadedPhoto = d.dataUrl
+            ? await api.uploadPhoto(d.dataUrl, d.suggestedTitle, d.visitedAt ?? undefined)
+            : null;
+          const matchedDay = selectedTrip
+            ? findMatchingTripDay(selectedTrip, visitDate) ?? selectedTrip.days[0] ?? null
+            : null;
 
-        if (matchedDay) {
-          await api.addLiveTripCheckIn(matchedDay.id, {
-            title: d.suggestedTitle,
-            coordinates: d.coordinates as Coordinates,
-            countryCode: d.countryCode,
-            countryName: d.countryName,
-            cityName: d.cityName,
-            visitedAt: visitDate,
-            photos: uploadedPhoto ? [uploadedPhoto] : [],
-            note: d.note,
-            rating: 5,
-            weather: d.weather,
-            companionIds: selectedCompanionIds,
-          });
-        } else {
-          await api.createFootprint({
-            title: d.suggestedTitle,
-            coordinates: d.coordinates as Coordinates,
-            countryCode: d.countryCode,
-            countryName: d.countryName,
-            cityName: d.cityName,
-            visitedAt: visitDate,
-            photos: uploadedPhoto ? [uploadedPhoto] : [],
-            note: d.note,
-            rating: 5,
-            weather: d.weather,
-            companionIds: selectedCompanionIds,
-            tripId: selectedTripId || null,
-          });
+          if (matchedDay) {
+            await api.addLiveTripCheckIn(matchedDay.id, {
+              title: d.suggestedTitle,
+              coordinates: d.coordinates as Coordinates,
+              countryCode: d.countryCode,
+              countryName: d.countryName,
+              cityName: d.cityName,
+              visitedAt: visitDate,
+              photos: uploadedPhoto ? [uploadedPhoto] : [],
+              note: d.note,
+              rating: 5,
+              weather: d.weather,
+              companionIds: selectedCompanionIds,
+            });
+          } else {
+            await api.createFootprint({
+              title: d.suggestedTitle,
+              coordinates: d.coordinates as Coordinates,
+              countryCode: d.countryCode,
+              countryName: d.countryName,
+              cityName: d.cityName,
+              visitedAt: visitDate,
+              photos: uploadedPhoto ? [uploadedPhoto] : [],
+              note: d.note,
+              rating: 5,
+              weather: d.weather,
+              companionIds: selectedCompanionIds,
+              tripId: selectedTripId || null,
+            });
+          }
+          succeededIds.add(d.id);
+        } catch {
+          failedTitles.push(d.suggestedTitle || '未命名照片');
         }
       }
-      onImported();
-      onClose();
+
+      if (succeededIds.size > 0) {
+        setDrafts((prev) => prev.filter((item) => !succeededIds.has(item.id)));
+        onImported();
+      }
+      if (failedTitles.length > 0) {
+        setStatusError(
+          `有 ${failedTitles.length} 張照片匯入失敗（${failedTitles.slice(0, 3).join('、')}），已保留於清單中可重新嘗試。`
+        );
+      } else {
+        onClose();
+      }
     } finally {
       setImporting(false);
     }
@@ -241,6 +289,15 @@ export function RetroImportModal({
             className="hidden"
           />
         </label>
+
+        {statusError && (
+          <div className="mb-3 px-3 py-2 rounded-xl bg-danger/10 border border-danger/25 text-danger text-xs flex items-center justify-between gap-2">
+            <span>{statusError}</span>
+            <button type="button" onClick={() => setStatusError(null)} className="shrink-0 cursor-pointer">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Batch Settings */}
         {drafts.length > 0 && (
@@ -292,8 +349,17 @@ export function RetroImportModal({
               {drafts.map((d) => (
                 <div
                   key={d.id}
-                  className="bg-surface-2/65 border border-line rounded-2xl p-3 flex items-start gap-3"
+                  className="relative bg-surface-2/65 border border-line rounded-2xl p-3 flex items-start gap-3"
                 >
+                  <button
+                    type="button"
+                    aria-label="移除這張照片"
+                    title="移除這張照片"
+                    onClick={() => removeDraft(d.id)}
+                    className="absolute top-2 right-2 p-1 rounded-full text-ink-faint hover:text-danger hover:bg-danger/10 transition cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
                   <div className="w-16 h-16 rounded-xl bg-surface overflow-hidden shrink-0 border border-line">
                     {d.dataUrl && (
                       <img

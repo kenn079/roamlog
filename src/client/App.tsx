@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Map as MapIcon,
   Tent,
@@ -1424,6 +1424,10 @@ export function App(): React.ReactElement {
           trips={trips}
           initialCoordinates={checkInCoords}
           initialTitle={fulfillingWish?.title}
+          initialCountryCode={fulfillingWish?.countryCode}
+          initialCountryName={fulfillingWish?.countryName}
+          initialCityName={fulfillingWish?.cityName}
+          initialNote={fulfillingWish?.note}
           preselectedTripDay={preselectedTripDay}
           onCreated={async (fp) => {
             if (fulfillingWish && fp) {

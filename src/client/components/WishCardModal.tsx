@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X, Star, Trash2, MapPin, CheckCircle2, Pencil, Check } from 'lucide-react';
 import type { CreateWishInput, Wish, WishCategory } from '../../shared/types';
 import { WISH_CATEGORY_LABELS } from '../../shared/types';
@@ -28,6 +28,15 @@ export function WishCardModal({
   const [editCityName, setEditCityName] = useState(wish.cityName);
   const [editCountryName, setEditCountryName] = useState(wish.countryName);
   const [editNote, setEditNote] = useState(wish.note);
+  const backdropPointerDownRef = useRef(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   useEffect(() => {
     setEditing(false);
@@ -60,7 +69,16 @@ export function WishCardModal({
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-overlay backdrop-blur-sm p-4"
-      onClick={onClose}
+      onPointerDown={(e) => {
+        backdropPointerDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        const startedOnBackdrop = backdropPointerDownRef.current;
+        backdropPointerDownRef.current = false;
+        if (startedOnBackdrop && e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         className="w-full max-w-sm panel p-6 text-ink shadow-soft border-2 border-sun/40 bg-surface"

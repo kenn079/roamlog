@@ -678,6 +678,20 @@ export class TravelRepository {
         id
       );
 
+    if (patch.startDate !== undefined && patch.startDate !== existing.startDate) {
+      const nextStartDate = patch.startDate;
+      const updateDayStmt = this.db.prepare('UPDATE trip_days SET date = ? WHERE id = ?');
+      for (const day of existing.days) {
+        let nextDayDate: string | null = null;
+        if (nextStartDate && /^\d{4}-\d{2}-\d{2}$/.test(nextStartDate)) {
+          const dt = new Date(`${nextStartDate}T00:00:00Z`);
+          dt.setUTCDate(dt.getUTCDate() + (day.dayNumber - 1));
+          nextDayDate = dt.toISOString().slice(0, 10);
+        }
+        updateDayStmt.run(nextDayDate, day.id);
+      }
+    }
+
     if (patch.companionIds !== undefined) {
       this.db.prepare('DELETE FROM trip_companions WHERE trip_id = ?').run(id);
       const insertComp = this.db.prepare(

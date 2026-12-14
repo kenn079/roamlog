@@ -172,11 +172,14 @@ export function parseLatLngString(coord: unknown): { lat: number; lng: number } 
 /** Detect input file format */
 export function detectFileFormat(
   content: string | object
-): 'google-records' | 'google-semantic' | 'google-on-device' | 'geojson' | 'gpx' | 'unknown' {
+): 'google-records' | 'google-semantic' | 'google-on-device' | 'geojson' | 'gpx' | 'kml' | 'unknown' {
   if (typeof content === 'string') {
     const trimmed = content.trim();
     if (trimmed.startsWith('<') && (trimmed.includes('<gpx') || trimmed.includes('<trk'))) {
       return 'gpx';
+    }
+    if (trimmed.startsWith('<') && (trimmed.includes('<kml') || trimmed.includes('<Placemark'))) {
+      return 'kml';
     }
     try {
       const parsed = JSON.parse(trimmed);
@@ -596,6 +599,24 @@ export function parseGoogleOnDeviceTimeline(json: any, titlePrefix = 'Timeline')
   return trails;
 }
 
+function toValidGeoJSONPoints(coords: unknown[]): TrailPoint[] {
+  const points: TrailPoint[] = [];
+  for (const coord of coords) {
+    if (!Array.isArray(coord) || coord.length < 2) continue;
+    const lng = Number(coord[0]);
+    const lat = Number(coord[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+    let elevation: number | undefined;
+    if (coord.length >= 3 && coord[2] != null) {
+      const ele = Number(coord[2]);
+      if (Number.isFinite(ele)) elevation = ele;
+    }
+    points.push({ lng, lat, elevation });
+  }
+  return points;
+}
+
 /**
  * Parse GeoJSON FeatureCollection or Feature containing LineString / MultiLineString
  */
@@ -612,14 +633,7 @@ export function parseGeoJSONTracks(geojson: any, defaultTitle = 'GeoJSON Track')
     const title = feat.properties?.name || feat.properties?.title || defaultTitle;
 
     if (geom.type === 'LineString' && Array.isArray(geom.coordinates)) {
-      const points: TrailPoint[] = geom.coordinates
-        .filter((coord: any) => Array.isArray(coord) && coord.length >= 2)
-        .map((coord: any) => ({
-          lng: Number(coord[0]),
-          lat: Number(coord[1]),
-          elevation: coord.length >= 3 ? Number(coord[2]) : undefined,
-        }));
-
+      const points = toValidGeoJSONPoints(geom.coordinates);
       if (points.length >= 2) {
         trails.push({
           id: generateTrailId(),
@@ -630,30 +644,44 @@ export function parseGeoJSONTracks(geojson: any, defaultTitle = 'GeoJSON Track')
           createdAt: new Date().toISOString(),
         });
       }
+    } else if (geom.type === 'MultiLineString' && Array.isArray(geom.coordinates)) {
+      const validSegments = (geom.coordinates as unknown[])
+        .filter((seg): seg is unknown[] => Array.isArray(seg))
+        .map((seg) => toValidGeoJSONPoints(seg))
+        .filter((pts) => pts.length >= 2);
+      validSegments.forEach((points, idx) => {
+        trails.push({
+          id: generateTrailId(),
+          title: validSegments.length > 1 ? `${title} (${idx + 1})` : title,
+          points,
+          distanceKm: calculateDistanceKm(points),
+          source: 'geojson',
+          createdAt: new Date().toISOString(),
+        });
+      });
     }
   }
 
   return trails;
 }
 
-/**
- * Parse GPX XML text into Trails
- */
-export function parseGPXString(gpxText: string, defaultTitle = 'GPX Trail'): Trail[] {
-  if (!gpxText) return [];
-  const trails: Trail[] = [];
-
-  const trkNameMatch = gpxText.match(/<name>(.*?)<\/name>/i);
-  const trackName = trkNameMatch ? trkNameMatch[1].trim() : defaultTitle;
-
-  const trkptRegex = /<trkpt\s+[^>]*lat=["']([^"']+)["'][^>]*lon=["']([^"']+)["'][^>]*>([\s\S]*?)<\/trkpt>/gi;
+function extractGpxPointsFromBlock(block: string, tagName: 'trkpt' | 'rtept' = 'trkpt'): TrailPoint[] {
   const points: TrailPoint[] = [];
-
-  let match;
-  while ((match = trkptRegex.exec(gpxText)) !== null) {
-    const lat = parseFloat(match[1]);
-    const lng = parseFloat(match[2]);
-    const inner = match[3] || '';
+  const tagRegex = new RegExp(
+    `<${tagName}\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/${tagName}>)`,
+    'gi'
+  );
+  let match: RegExpExecArray | null;
+  while ((match = tagRegex.exec(block)) !== null) {
+    const attrs = match[1] || '';
+    const inner = match[2] || '';
+    const latMatch = attrs.match(/\blat=["']([^"']+)["']/i);
+    const lonMatch = attrs.match(/\blon=["']([^"']+)["']/i);
+    if (!latMatch || !lonMatch) continue;
+    const lat = parseFloat(latMatch[1]);
+    const lng = parseFloat(lonMatch[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
 
     let elevation: number | undefined;
     const eleMatch = inner.match(/<ele>(.*?)<\/ele>/i);
@@ -668,15 +696,23 @@ export function parseGPXString(gpxText: string, defaultTitle = 'GPX Trail'): Tra
       time = timeMatch[1].trim();
     }
 
-    if (Number.isFinite(lat) && Number.isFinite(lng)) {
-      points.push({ lat, lng, elevation, time });
-    }
+    points.push({ lat, lng, elevation, time });
   }
+  return points;
+}
 
-  if (points.length >= 2) {
+/**
+ * Parse GPX XML text into Trails (supports multiple <trk>/<trkseg>, <rte>, reversed attributes, self-closing tags)
+ */
+export function parseGPXString(gpxText: string, defaultTitle = 'GPX Trail'): Trail[] {
+  if (!gpxText) return [];
+  const trails: Trail[] = [];
+
+  const pushPoints = (title: string, points: TrailPoint[]) => {
+    if (points.length < 2) return;
     trails.push({
       id: generateTrailId(),
-      title: trackName,
+      title,
       points,
       distanceKm: calculateDistanceKm(points),
       startTime: points[0]?.time,
@@ -684,6 +720,100 @@ export function parseGPXString(gpxText: string, defaultTitle = 'GPX Trail'): Tra
       source: 'gpx',
       createdAt: new Date().toISOString(),
     });
+  };
+
+  // Parse per-<trk> and per-<trkseg> so disconnected segments don't create false jump lines
+  const trkBlocks = gpxText.match(/<trk\b[^>]*>[\s\S]*?<\/trk>/gi);
+  if (trkBlocks && trkBlocks.length > 0) {
+    for (const trk of trkBlocks) {
+      const nameMatch = trk.match(/<name>([\s\S]*?)<\/name>/i);
+      const trackName = nameMatch ? nameMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : defaultTitle;
+      const segBlocks = trk.match(/<trkseg\b[^>]*>[\s\S]*?<\/trkseg>/gi);
+      if (segBlocks && segBlocks.length > 0) {
+        segBlocks.forEach((seg, idx) => {
+          const pts = extractGpxPointsFromBlock(seg, 'trkpt');
+          const segTitle = segBlocks.length > 1 ? `${trackName} (${idx + 1})` : trackName;
+          pushPoints(segTitle, pts);
+        });
+      } else {
+        pushPoints(trackName, extractGpxPointsFromBlock(trk, 'trkpt'));
+      }
+    }
+  }
+
+  // Also parse <rte> routes if present
+  const rteBlocks = gpxText.match(/<rte\b[^>]*>[\s\S]*?<\/rte>/gi);
+  if (rteBlocks && rteBlocks.length > 0) {
+    for (const rte of rteBlocks) {
+      const nameMatch = rte.match(/<name>([\s\S]*?)<\/name>/i);
+      const rteName = nameMatch ? nameMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : defaultTitle;
+      pushPoints(rteName, extractGpxPointsFromBlock(rte, 'rtept'));
+    }
+  }
+
+  // Fallback for GPX fragments without enclosing <trk> wrapper
+  if (trails.length === 0) {
+    const trkNameMatch = gpxText.match(/<name>([\s\S]*?)<\/name>/i);
+    const trackName = trkNameMatch ? trkNameMatch[1].trim() : defaultTitle;
+    pushPoints(trackName, extractGpxPointsFromBlock(gpxText, 'trkpt'));
+  }
+
+  return trails;
+}
+
+/**
+ * Parse KML XML text into Trails (supports <Placemark> with <LineString><coordinates>)
+ */
+export function parseKMLString(kmlText: string, defaultTitle = 'KML Trail'): Trail[] {
+  if (!kmlText) return [];
+  const trails: Trail[] = [];
+
+  const parseCoordsBlock = (coordText: string): TrailPoint[] => {
+    const points: TrailPoint[] = [];
+    const tuples = coordText.trim().split(/\s+/);
+    for (const tuple of tuples) {
+      const parts = tuple.split(',');
+      if (parts.length < 2) continue;
+      const lng = parseFloat(parts[0]);
+      const lat = parseFloat(parts[1]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+      if (lat < -90 || lat > 90 || lng < -180 || lng > 180) continue;
+      let elevation: number | undefined;
+      if (parts.length >= 3) {
+        const ele = parseFloat(parts[2]);
+        if (Number.isFinite(ele)) elevation = ele;
+      }
+      points.push({ lat, lng, elevation });
+    }
+    return points;
+  };
+
+  const placemarkBlocks = kmlText.match(/<Placemark\b[^>]*>[\s\S]*?<\/Placemark>/gi);
+  const blocks = placemarkBlocks && placemarkBlocks.length > 0 ? placemarkBlocks : [kmlText];
+
+  for (const block of blocks) {
+    const nameMatch = block.match(/<name>([\s\S]*?)<\/name>/i);
+    const title = nameMatch
+      ? nameMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() || defaultTitle
+      : defaultTitle;
+
+    const lineRegex = /<LineString\b[^>]*>[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>[\s\S]*?<\/LineString>/gi;
+    let lineMatch: RegExpExecArray | null;
+    let segIdx = 0;
+    while ((lineMatch = lineRegex.exec(block)) !== null) {
+      const points = parseCoordsBlock(lineMatch[1]);
+      if (points.length >= 2) {
+        segIdx += 1;
+        trails.push({
+          id: generateTrailId(),
+          title: segIdx > 1 ? `${title} (${segIdx})` : title,
+          points,
+          distanceKm: calculateDistanceKm(points),
+          source: 'kml',
+          createdAt: new Date().toISOString(),
+        });
+      }
+    }
   }
 
   return trails;

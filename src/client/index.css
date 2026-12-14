@@ -917,6 +917,14 @@
   transform: scale(0.65);
 }
 
+@media (pointer: coarse) {
+  .map-polaroid-marker::after {
+    content: '';
+    position: absolute;
+    inset: -10px;
+  }
+}
+
 [data-zoom-tier='mid'] .map-polaroid-marker {
   transform: scale(0.85);
 }
