@@ -13,6 +13,9 @@ import {
   ChevronRight,
   Camera,
   Search,
+  RotateCw,
+  Volume2,
+  PenTool,
 } from 'lucide-react';
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
@@ -22,14 +25,25 @@ import {
   DEFAULT_PHOTO_FRAME_METRICS,
   type PhotoFrameMetrics,
 } from '../lib/photoOrientation';
+import {
+  computeFlipDragAngle,
+  computeSheenOpacity,
+  getPolaroidBack,
+  hasPolaroidBackContent,
+  isBackFaceUp,
+  mergePolaroidBackIntoExtensions,
+  resolveFlipReleaseAngle,
+} from '../lib/polaroidBack';
 import { usePolaroidStyles } from '../lib/polaroidStyles';
 import { PolaroidChinArt, PolaroidFrameOverlay, PolaroidTopDecor } from './PolaroidStyleDecor';
+import { PolaroidBackFace } from './PolaroidBackFace';
 import type {
   Companion,
   Coordinates,
   CreateFootprintInput,
   Footprint,
   PhotoItem,
+  PolaroidBackExtension,
   Trip,
   WeatherInfo,
 } from '../../shared/types';
@@ -78,10 +92,18 @@ export function PolaroidModal({
     activeFootprint.extensions?.polaroidStyle
   );
 
-  const touchStartRef = React.useRef<{ x: number; y: number; locked: 'x' | 'y' | null } | null>(
-    null
-  );
-  const [swipeOffsetX, setSwipeOffsetX] = useState(0);
+  const rotatorRef = React.useRef<HTMLDivElement | null>(null);
+  const flipGestureRef = React.useRef<{
+    source: 'pointer' | 'touch';
+    startX: number;
+    startY: number;
+    startTime: number;
+    locked: 'x' | 'y' | null;
+  } | null>(null);
+  const [baseFlipAngle, setBaseFlipAngle] = useState(0);
+  const [liveFlipAngle, setLiveFlipAngle] = useState<number | null>(null);
+  const [markerActive, setMarkerActive] = useState(false);
+  const [backRecording, setBackRecording] = useState(false);
 
   const [photoIndex, setPhotoIndex] = useState(0);
   const [photoMetricsMap, setPhotoMetricsMap] = useState<Record<string, PhotoFrameMetrics>>({});
@@ -144,9 +166,22 @@ export function PolaroidModal({
     setPhotoIndex(0);
     setConfirmingDelete(false);
     setEditing(false);
-    setSwipeOffsetX(0);
+    setBaseFlipAngle(0);
+    setLiveFlipAngle(null);
+    setMarkerActive(false);
+    setBackRecording(false);
+    flipGestureRef.current = null;
     resetDraftFromFootprint(activeFootprint);
-  }, [activeFootprint]);
+  }, [activeFootprint.id]);
+
+  useEffect(() => {
+    if (editing) {
+      setBaseFlipAngle(0);
+      setLiveFlipAngle(null);
+      setMarkerActive(false);
+      flipGestureRef.current = null;
+    }
+  }, [editing]);
 
   const navigateStack = React.useCallback(
     (nextIndex: number) => {
@@ -186,46 +221,124 @@ export function PolaroidModal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editing, isStacked, activeStackIndex, navigateStack, activeFootprint.photos.length, onClose]);
 
-  function handleCardTouchStart(e: React.TouchEvent<HTMLDivElement>) {
-    if (!isStacked || editing || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    touchStartRef.current = { x: t.clientX, y: t.clientY, locked: null };
+  const currentFlipAngle = liveFlipAngle ?? baseFlipAngle;
+  const isFlippedToBack = isBackFaceUp(currentFlipAngle);
+  const sheenOpacity = computeSheenOpacity(currentFlipAngle);
+  const isDraggingFlip = liveFlipAngle !== null;
+  const activeBackData = React.useMemo(
+    () => getPolaroidBack(activeFootprint.extensions),
+    [activeFootprint.extensions]
+  );
+  const hasBackMemory = hasPolaroidBackContent(activeFootprint.extensions);
+
+  const handleFlipToggle = React.useCallback(() => {
+    if (editing || backRecording) return;
+    setMarkerActive(false);
+    setLiveFlipAngle(null);
+    setBaseFlipAngle((prev) => prev + 180);
+  }, [editing, backRecording]);
+
+  const handleCommitBackPatch = React.useCallback(
+    (
+      targetFootprintId: string,
+      backPatch: Partial<Pick<PolaroidBackExtension, 'strokes' | 'ambientAudio'>>
+    ) => {
+      if (!onUpdate) return;
+      const target =
+        stackItems.find((item) => item.id === targetFootprintId) ?? activeFootprint;
+      const nextExtensions = mergePolaroidBackIntoExtensions(target.extensions, backPatch);
+      void onUpdate(targetFootprintId, { extensions: nextExtensions });
+    },
+    [onUpdate, stackItems, activeFootprint]
+  );
+
+  function isInteractiveTarget(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    return Boolean(target.closest('button, input, textarea, select, label, a'));
   }
 
-  function handleCardTouchMove(e: React.TouchEvent<HTMLDivElement>) {
-    if (!isStacked || editing || !touchStartRef.current || e.touches.length !== 1) return;
-    const t = e.touches[0];
-    const dx = t.clientX - touchStartRef.current.x;
-    const dy = t.clientY - touchStartRef.current.y;
-    if (!touchStartRef.current.locked) {
-      if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-        touchStartRef.current.locked = 'x';
-      } else if (Math.abs(dy) > 10) {
-        touchStartRef.current.locked = 'y';
+  function startFlipGesture(
+    source: 'pointer' | 'touch',
+    clientX: number,
+    clientY: number,
+    target: EventTarget | null
+  ) {
+    if (editing || markerActive || backRecording || isInteractiveTarget(target)) return;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    if (flipGestureRef.current && flipGestureRef.current.source !== source) return;
+    flipGestureRef.current = {
+      source,
+      startX: clientX,
+      startY: clientY,
+      startTime: Date.now(),
+      locked: null,
+    };
+  }
+
+  function moveFlipGesture(source: 'pointer' | 'touch', clientX: number, clientY: number) {
+    const gesture = flipGestureRef.current;
+    if (!gesture || gesture.source !== source || editing || markerActive || backRecording) return;
+    if (!Number.isFinite(clientX) || !Number.isFinite(clientY)) return;
+    const dx = clientX - gesture.startX;
+    const dy = clientY - gesture.startY;
+    if (!gesture.locked) {
+      if (Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy) * 1.15) {
+        gesture.locked = 'x';
+      } else if (Math.abs(dy) >= 12) {
+        gesture.locked = 'y';
       }
     }
-    if (touchStartRef.current.locked === 'x') {
-      const clamped = Math.max(-110, Math.min(110, dx * 0.65));
-      setSwipeOffsetX(clamped);
+    if (gesture.locked === 'x') {
+      const cardWidth = rotatorRef.current?.getBoundingClientRect().width || 320;
+      setLiveFlipAngle(computeFlipDragAngle(baseFlipAngle, dx, cardWidth));
     }
   }
 
-  function handleCardTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
-    if (!isStacked || editing || !touchStartRef.current) return;
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    const endTouch = e.changedTouches[0];
-    setSwipeOffsetX(0);
-    if (!endTouch) return;
-    const dx = endTouch.clientX - start.x;
-    const dy = endTouch.clientY - start.y;
-    if (Math.abs(dx) >= 45 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-      if (dx < 0) {
-        navigateStack(activeStackIndex + 1);
-      } else {
-        navigateStack(activeStackIndex - 1);
-      }
+  function endFlipGesture(source: 'pointer' | 'touch', clientX: number) {
+    const gesture = flipGestureRef.current;
+    if (!gesture || gesture.source !== source) return;
+    flipGestureRef.current = null;
+    if (gesture.locked === 'x') {
+      const dx = clientX - gesture.startX;
+      const elapsedMs = Date.now() - gesture.startTime;
+      const snapped = resolveFlipReleaseAngle(baseFlipAngle, dx, elapsedMs);
+      setBaseFlipAngle(snapped);
     }
+    setLiveFlipAngle(null);
+  }
+
+  function handleRotatorPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    startFlipGesture('pointer', e.clientX, e.clientY, e.target);
+  }
+
+  function handleRotatorPointerMove(e: React.PointerEvent<HTMLDivElement>) {
+    moveFlipGesture('pointer', e.clientX, e.clientY);
+  }
+
+  function handleRotatorPointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    endFlipGesture('pointer', e.clientX);
+  }
+
+  function handleRotatorTouchStart(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    startFlipGesture('touch', t.clientX, t.clientY, e.target);
+  }
+
+  function handleRotatorTouchMove(e: React.TouchEvent<HTMLDivElement>) {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    moveFlipGesture('touch', t.clientX, t.clientY);
+  }
+
+  function handleRotatorTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
+    const t = e.changedTouches[0];
+    if (!t) {
+      flipGestureRef.current = null;
+      setLiveFlipAngle(null);
+      return;
+    }
+    endFlipGesture('touch', t.clientX);
   }
 
   const activePhotos = editing ? editPhotos : activeFootprint.photos;
@@ -400,7 +513,9 @@ export function PolaroidModal({
               >
                 {activeStackIndex + 1} / {stackItems.length}
               </span>
-              <span className="text-[10px] text-ink-soft leading-none">左右滑動切換同區拍立得</span>
+              <span className="text-[10px] text-ink-soft leading-none">
+                點選左右切換同區拍立得 · 滑動卡片翻面
+              </span>
             </div>
 
             <button
@@ -456,28 +571,54 @@ export function PolaroidModal({
             </>
           )}
 
-          <div
-            data-testid="polaroid-modal-card"
-            data-polaroid-style={activePolaroidStyle}
-            onTouchStart={handleCardTouchStart}
-            onTouchMove={handleCardTouchMove}
-            onTouchEnd={handleCardTouchEnd}
-            style={
-              swipeOffsetX !== 0
-                ? {
-                    transform: `translateX(${swipeOffsetX}px) rotate(${swipeOffsetX * 0.03}deg)`,
-                    transition: 'none',
-                  }
-                : undefined
-            }
-            className={`relative z-10 w-full polaroid rounded-sm p-4 ${
-              activePolaroidStyle === 'xmas-snow' && !editing ? 'pt-6' : ''
-            } ${
-              activePolaroidStyle !== 'classic' && !editing ? 'pb-4' : 'pb-7'
-            } border border-line transition-transform duration-200 overflow-hidden ${
-              editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
-            }`}
-          >
+          <div style={{ perspective: '1200px' }} className="relative z-10 w-full">
+            <div
+              ref={rotatorRef}
+              data-testid="polaroid-3d-rotator"
+              data-face={isFlippedToBack ? 'back' : 'front'}
+              onPointerDown={handleRotatorPointerDown}
+              onPointerMove={handleRotatorPointerMove}
+              onPointerUp={handleRotatorPointerUp}
+              onPointerCancel={handleRotatorPointerUp}
+              onTouchStart={handleRotatorTouchStart}
+              onTouchMove={handleRotatorTouchMove}
+              onTouchEnd={handleRotatorTouchEnd}
+              style={{
+                transformStyle: 'preserve-3d',
+                transform: `rotateY(${currentFlipAngle}deg)`,
+                transition: isDraggingFlip
+                  ? 'none'
+                  : 'transform 0.52s cubic-bezier(0.22, 1.12, 0.36, 1)',
+              }}
+              className="relative w-full"
+            >
+              <div
+                data-testid="polaroid-modal-card"
+                data-polaroid-style={activePolaroidStyle}
+                style={{
+                  backfaceVisibility: 'hidden',
+                  WebkitBackfaceVisibility: 'hidden',
+                }}
+                className={`relative z-10 w-full polaroid rounded-sm p-4 ${
+                  activePolaroidStyle === 'xmas-snow' && !editing ? 'pt-6' : ''
+                } ${
+                  activePolaroidStyle !== 'classic' && !editing ? 'pb-4' : 'pb-7'
+                } border border-line transition-transform duration-200 overflow-hidden ${
+                  editing ? 'rotate-0' : 'transform rotate-[-0.5deg]'
+                }`}
+              >
+                {/* Dynamic 3D Specular Sheen on Front */}
+                {!editing && (
+                  <div
+                    aria-hidden="true"
+                    style={{
+                      opacity: sheenOpacity,
+                      background:
+                        'linear-gradient(105deg, transparent 20%, rgba(255,255,255,0.36) 48%, transparent 64%)',
+                    }}
+                    className="pointer-events-none absolute inset-0 z-30 transition-opacity duration-200"
+                  />
+                )}
         {!editing && <PolaroidFrameOverlay styleId={activePolaroidStyle} />}
         {!editing && <PolaroidTopDecor styleId={activePolaroidStyle} className="h-5" />}
         {/* Top Controls */}
@@ -493,6 +634,18 @@ export function PolaroidModal({
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            {!editing && !confirmingDelete && (
+              <button
+                type="button"
+                aria-label="翻到背面"
+                title="翻到背面（馬克筆簽名與 5 秒環境音）"
+                onClick={handleFlipToggle}
+                className="p-1.5 rounded-full text-paper-ink/65 hover:text-accent hover:bg-accent/12 transition cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5" />
+              </button>
+            )}
+
             {onUpdate && !editing && !confirmingDelete && (
               <button
                 type="button"
@@ -1024,6 +1177,19 @@ export function PolaroidModal({
                   ))}
                 </div>
               )}
+
+              {hasBackMemory && (
+                <button
+                  type="button"
+                  onClick={handleFlipToggle}
+                  title="背面留有手寫簽名或環境音，點擊翻面查看"
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-accent/12 hover:bg-accent/20 text-accent text-[11px] font-semibold transition cursor-pointer"
+                >
+                  {activeBackData.strokes.length > 0 && <PenTool className="w-3 h-3" />}
+                  {activeBackData.ambientAudio && <Volume2 className="w-3 h-3" />}
+                  <span>翻面</span>
+                </button>
+              )}
             </div>
 
             {activePolaroidStyle !== 'classic' && (
@@ -1031,6 +1197,24 @@ export function PolaroidModal({
             )}
           </div>
         )}
+              </div>
+
+              {!editing && (
+                <PolaroidBackFace
+                  footprintId={activeFootprint.id}
+                  visitedAt={activeFootprint.visitedAt}
+                  coordinates={activeFootprint.coordinates}
+                  backData={activeBackData}
+                  isVisible={isFlippedToBack}
+                  markerActive={markerActive}
+                  onToggleMarker={setMarkerActive}
+                  onFlipToFront={handleFlipToggle}
+                  onCommitBackPatch={handleCommitBackPatch}
+                  onRecordingChange={setBackRecording}
+                  sheenOpacity={sheenOpacity}
+                />
+              )}
+            </div>
           </div>
         </div>
 

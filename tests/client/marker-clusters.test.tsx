@@ -144,21 +144,21 @@ describe('PolaroidModal swipeable stack', () => {
     expect(screen.getByTestId('polaroid-stack-counter')).toHaveTextContent('2 / 3');
     expect(onSelectStackFootprint).toHaveBeenLastCalledWith(stack[1]);
 
-    // Swipe left on card to go to third polaroid
+    // Click dot indicator to jump to third polaroid
+    fireEvent.click(screen.getByRole('button', { name: '切換至第 3 張：最早拍立得' }));
+    expect(screen.getByRole('heading', { name: '最早拍立得' })).toBeInTheDocument();
+    expect(screen.getByTestId('polaroid-stack-counter')).toHaveTextContent('3 / 3');
+
+    // Click previous polaroid button to return to second polaroid
+    fireEvent.click(screen.getByRole('button', { name: /^上一張拍立得$/ }));
+    expect(screen.getByRole('heading', { name: '第二拍立得' })).toBeInTheDocument();
+    expect(screen.getByTestId('polaroid-stack-counter')).toHaveTextContent('2 / 3');
+
+    // Horizontal touch swipe on the card body flips the active polaroid in 3D to its back
     const card = screen.getByTestId('polaroid-modal-card');
     fireEvent.touchStart(card, { touches: [{ clientX: 260, clientY: 120 }] });
     fireEvent.touchMove(card, { touches: [{ clientX: 160, clientY: 125 }] });
     fireEvent.touchEnd(card, { changedTouches: [{ clientX: 160, clientY: 125 }] });
-
-    expect(screen.getByRole('heading', { name: '最早拍立得' })).toBeInTheDocument();
-    expect(screen.getByTestId('polaroid-stack-counter')).toHaveTextContent('3 / 3');
-
-    // Swipe right to go back to second polaroid
-    fireEvent.touchStart(card, { touches: [{ clientX: 120, clientY: 120 }] });
-    fireEvent.touchMove(card, { touches: [{ clientX: 240, clientY: 122 }] });
-    fireEvent.touchEnd(card, { changedTouches: [{ clientX: 240, clientY: 122 }] });
-
-    expect(screen.getByRole('heading', { name: '第二拍立得' })).toBeInTheDocument();
-    expect(screen.getByTestId('polaroid-stack-counter')).toHaveTextContent('2 / 3');
+    expect(screen.getByTestId('polaroid-3d-rotator')).toHaveAttribute('data-face', 'back');
   });
 });
