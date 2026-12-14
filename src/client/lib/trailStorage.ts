@@ -7,16 +7,20 @@ const DB_STORE = 'trails';
 
 // In-memory cache for fast synchronous reads and Node/test environments
 let memoryTrails: Trail[] = [];
+let dbPromise: Promise<IDBDatabase | null> | null = null;
 
 /**
- * Open IndexedDB store safely if in browser environment
+ * Open IndexedDB store safely (cached singleton handle to prevent leaked connections)
  */
 function openDB(): Promise<IDBDatabase | null> {
   if (typeof window === 'undefined' || !window.indexedDB) {
     return Promise.resolve(null);
   }
+  if (dbPromise) {
+    return dbPromise;
+  }
 
-  return new Promise((resolve) => {
+  dbPromise = new Promise((resolve) => {
     try {
       const request = indexedDB.open(DB_NAME, 1);
       request.onupgradeneeded = () => {
@@ -26,50 +30,74 @@ function openDB(): Promise<IDBDatabase | null> {
         }
       };
       request.onsuccess = () => resolve(request.result);
-      request.onerror = () => resolve(null);
+      request.onerror = () => {
+        dbPromise = null;
+        resolve(null);
+      };
+      request.onblocked = () => {
+        dbPromise = null;
+        resolve(null);
+      };
     } catch {
+      dbPromise = null;
       resolve(null);
     }
   });
+  return dbPromise;
 }
 
 /**
  * Save multiple trails to IndexedDB / LocalStorage fallback.
- * Automatically deduplicates identical trails based on geographic/temporal fingerprint.
+ * Deduplicates by ID first (always preserving higher-resolution point arrays) and then by geographic/temporal fingerprint.
  */
 export async function saveTrails(newTrails: Trail[]): Promise<void> {
-  // Ensure existing stored trails are loaded before merging to prevent overwriting
   if (memoryTrails.length === 0) {
     await loadTrails();
   }
 
-  const fingerprintMap = new Map<string, Trail>();
+  const byId = new Map<string, Trail>();
+  const fingerprintSet = new Set<string>();
   for (const t of memoryTrails) {
-    fingerprintMap.set(getTrailFingerprint(t), t);
+    byId.set(t.id, t);
+    fingerprintSet.add(getTrailFingerprint(t));
   }
 
-  const addedTrails: Trail[] = [];
-  for (const t of newTrails) {
-    const fp = getTrailFingerprint(t);
-    if (!fingerprintMap.has(fp)) {
-      fingerprintMap.set(fp, t);
-      addedTrails.push(t);
+  const toPersist: Trail[] = [];
+  for (const incoming of newTrails) {
+    const existingById = byId.get(incoming.id);
+    if (existingById) {
+      // Preserve higher-resolution local points; only upgrade if incoming has strictly more points
+      if ((incoming.points?.length || 0) > (existingById.points?.length || 0)) {
+        byId.set(incoming.id, incoming);
+        fingerprintSet.add(getTrailFingerprint(incoming));
+        toPersist.push(incoming);
+      }
+      continue;
+    }
+
+    const fp = getTrailFingerprint(incoming);
+    if (!fingerprintSet.has(fp)) {
+      byId.set(incoming.id, incoming);
+      fingerprintSet.add(fp);
+      toPersist.push(incoming);
     }
   }
 
-  memoryTrails = Array.from(fingerprintMap.values());
+  memoryTrails = Array.from(byId.values());
 
   const db = await openDB();
   if (db) {
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(DB_STORE, 'readwrite');
-      const store = tx.objectStore(DB_STORE);
-      for (const trail of addedTrails) {
-        store.put(trail);
-      }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => reject(tx.error);
-    });
+    if (toPersist.length > 0) {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        const store = tx.objectStore(DB_STORE);
+        for (const trail of toPersist) {
+          store.put(trail);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
   } else if (typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryTrails));

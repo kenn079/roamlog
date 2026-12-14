@@ -395,7 +395,7 @@ export const api = {
                 coordinates: updated.coordinates,
                 note: updated.note,
                 footprintId: updated.id,
-                footprint: updated,
+                footprint: null,
                 extensions: {},
               });
               targetTrip.updatedAt = now;
@@ -409,7 +409,7 @@ export const api = {
                   it.title = updated.title;
                   it.coordinates = updated.coordinates;
                   it.note = updated.note;
-                  it.footprint = updated;
+                  it.footprint = null;
                 }
               }
             }
@@ -451,7 +451,8 @@ export const api = {
     );
   },
 
-  deleteTripItem(itemId: string): Promise<void> {
+  deleteTripItem(itemId: string, options?: { keepFootprint?: boolean }): Promise<void> {
+    const keepFootprint = Boolean(options?.keepFootprint);
     const cleanLocal = async () => {
       const now = new Date().toISOString();
       const store = await readLocalStore();
@@ -471,18 +472,31 @@ export const api = {
         if (changed) t.updatedAt = now;
       }
       if (linkedFootprintId) {
-        store.footprints = store.footprints.filter((f) => f.id !== linkedFootprintId);
-        for (const w of store.wishes) {
-          if (w.fulfilledFootprintId === linkedFootprintId) {
-            w.fulfilledFootprintId = null;
-            w.updatedAt = now;
+        if (keepFootprint) {
+          for (const f of store.footprints) {
+            if (f.id === linkedFootprintId) {
+              f.tripId = null;
+              f.tripDayId = null;
+              f.updatedAt = now;
+            }
+          }
+        } else {
+          store.footprints = store.footprints.filter((f) => f.id !== linkedFootprintId);
+          for (const w of store.wishes) {
+            if (w.fulfilledFootprintId === linkedFootprintId) {
+              w.fulfilledFootprintId = null;
+              w.updatedAt = now;
+            }
           }
         }
       }
       await writeLocalStore(store);
       return { ok: true };
     };
-    return requestOrFallback(`/api/trip-items/${itemId}`, { method: 'DELETE' }, cleanLocal).then(
+    const url = keepFootprint
+      ? `/api/trip-items/${itemId}?keepFootprint=1`
+      : `/api/trip-items/${itemId}`;
+    return requestOrFallback(url, { method: 'DELETE' }, cleanLocal).then(
       async () => {
         await cleanLocal();
       }
@@ -490,14 +504,38 @@ export const api = {
   },
 
   listTrips(): Promise<Trip[]> {
-    return requestOrFallback('/api/trips', undefined, async () => (await readLocalStore()).trips);
+    return requestOrFallback('/api/trips', undefined, async () => {
+      const store = await readLocalStore();
+      const fpById = new Map(store.footprints.map((f) => [f.id, f]));
+      return store.trips.map((t) => ({
+        ...t,
+        days: (t.days || []).map((d) => ({
+          ...d,
+          items: (d.items || []).map((it) => ({
+            ...it,
+            footprint: it.footprintId ? fpById.get(it.footprintId) ?? it.footprint ?? null : null,
+          })),
+        })),
+      }));
+    });
   },
 
   getTrip(id: string): Promise<Trip> {
     return requestOrFallback(`/api/trips/${id}`, undefined, async () => {
-      const found = (await readLocalStore()).trips.find((t) => t.id === id);
+      const store = await readLocalStore();
+      const found = store.trips.find((t) => t.id === id);
       if (!found) throw new Error('Trip not found');
-      return found;
+      const fpById = new Map(store.footprints.map((f) => [f.id, f]));
+      return {
+        ...found,
+        days: (found.days || []).map((d) => ({
+          ...d,
+          items: (d.items || []).map((it) => ({
+            ...it,
+            footprint: it.footprintId ? fpById.get(it.footprintId) ?? it.footprint ?? null : null,
+          })),
+        })),
+      };
     });
   },
 
@@ -721,11 +759,11 @@ export const api = {
                 tripDayId: day.id,
               });
               item.footprintId = fp.id;
-              item.footprint = fp;
+              item.footprint = null;
               item.coordinates = input.coordinates;
               trip.updatedAt = new Date().toISOString();
               await writeLocalStore(store);
-              return { tripItem: item, footprint: fp };
+              return { tripItem: { ...item, footprint: fp }, footprint: fp };
             }
           }
         }
@@ -767,13 +805,13 @@ export const api = {
               sortOrder: day.items.length + 1,
               note: input.note,
               footprintId: fp.id,
-              footprint: fp,
+              footprint: null,
               extensions: {},
             };
             day.items.push(item);
             trip.updatedAt = new Date().toISOString();
             await writeLocalStore(store);
-            return { tripItem: item, footprint: fp };
+            return { tripItem: { ...item, footprint: fp }, footprint: fp };
           }
         }
         throw new Error('TripDay not found');

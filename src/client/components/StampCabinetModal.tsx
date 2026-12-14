@@ -366,7 +366,7 @@ const BadgeItemCard = memo(function BadgeItemCard({
           <div className="flex items-center justify-between gap-1">
             <h4 className="text-xs sm:text-sm font-extrabold text-ink truncate">{def.title}</h4>
             {isUnlocked ? (
-              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-moss/20 text-moss-soft shrink-0">
+              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-moss/20 text-moss shrink-0">
                 <Check className="w-2.5 h-2.5" />
                 已解鎖
               </span>
@@ -680,7 +680,7 @@ export function StampCabinetModal({
               <div className="w-px h-7 bg-line" />
               <div>
                 <span className="text-[10px] text-ink-soft font-mono">探索進度</span>
-                <div className="text-lg font-black text-moss-soft mt-0.5">
+                <div className="text-lg font-black text-moss mt-0.5">
                   {Math.round((unlockedCount / 24) * 100)}%
                 </div>
               </div>
@@ -823,15 +823,17 @@ export function StampCabinetModal({
               </div>
             </div>
 
-            {/* ── Two-Page Open Spread Area with Center Spine ── */}
+            {/* ── Two-Page Open Spread Area with Center Spine (stacks both pages cleanly on mobile) ── */}
             <div
-              className="relative w-full h-[66vh] sm:h-[68vh] flex bg-journal-canvas"
+              className="relative w-full h-[66vh] sm:h-[68vh] flex flex-col sm:flex-row overflow-y-auto sm:overflow-hidden bg-journal-canvas"
               style={{ perspective: '2000px', transformStyle: 'preserve-3d' }}
             >
               {/* Static Left Page (Verso) */}
               <div
-                className="w-full sm:w-1/2 h-full border-r border-line/60 overflow-hidden relative cursor-pointer"
-                onClick={() => {
+                className="w-full sm:w-1/2 shrink-0 sm:shrink sm:h-full border-b sm:border-b-0 sm:border-r border-line/60 sm:overflow-hidden relative sm:cursor-pointer"
+                onClick={(e) => {
+                  if (typeof window !== 'undefined' && window.innerWidth < 640) return;
+                  if ((e.target as HTMLElement | null)?.closest('button')) return;
                   if (currentSpread > 0) flipToSpread(currentSpread - 1, 'prev');
                 }}
                 title={currentSpread > 0 ? '點擊翻回上一跨頁' : undefined}
@@ -844,10 +846,12 @@ export function StampCabinetModal({
               {/* Central Spine Gutter (Book binding seam & fold shadow) */}
               <div className="hidden sm:block absolute top-0 bottom-0 left-1/2 -translate-x-1/2 w-6 bg-gradient-to-r from-black/10 via-black/25 to-black/10 border-x border-black/15 shadow-inner z-20 pointer-events-none" />
 
-              {/* Static Right Page (Recto) */}
+              {/* Static Right Page (Recto) — visible below left page on mobile so zero badges/certificates are hidden */}
               <div
-                className="hidden sm:block w-1/2 h-full border-l border-line/60 overflow-hidden relative cursor-pointer"
-                onClick={() => {
+                className="w-full sm:w-1/2 shrink-0 sm:shrink sm:h-full sm:border-l border-line/60 sm:overflow-hidden relative sm:cursor-pointer"
+                onClick={(e) => {
+                  if (typeof window !== 'undefined' && window.innerWidth < 640) return;
+                  if ((e.target as HTMLElement | null)?.closest('button')) return;
                   if (currentSpread < TOTAL_SPREADS - 1) flipToSpread(currentSpread + 1, 'next');
                 }}
                 title={currentSpread < TOTAL_SPREADS - 1 ? '點擊翻至下一跨頁' : undefined}

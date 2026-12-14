@@ -341,12 +341,23 @@ function mergeFootprints(
       const remoteTs = getRecordTimestamp(f);
 
       const photoMap = new Map<string, PhotoItem>();
-      for (const p of existing.photos || []) {
-        if (!isDeleted(p.id)) photoMap.set(p.id, p);
-      }
-      for (const p of f.photos || []) {
-        if (!isDeleted(p.id) && !photoMap.has(p.id)) {
-          photoMap.set(p.id, p);
+      if (remoteTs > localTs) {
+        for (const p of f.photos || []) {
+          if (!isDeleted(p.id)) photoMap.set(p.id, p);
+        }
+        for (const p of existing.photos || []) {
+          if (!isDeleted(p.id) && !photoMap.has(p.id)) {
+            photoMap.set(p.id, p);
+          }
+        }
+      } else {
+        for (const p of existing.photos || []) {
+          if (!isDeleted(p.id)) photoMap.set(p.id, p);
+        }
+        for (const p of f.photos || []) {
+          if (!isDeleted(p.id) && !photoMap.has(p.id)) {
+            photoMap.set(p.id, p);
+          }
         }
       }
 
@@ -424,8 +435,13 @@ function mergeWishes(local: Wish[], remote: Wish[]): Wish[] {
       map.set(w.id, { ...w });
     } else {
       const existing = map.get(w.id)!;
-      const fulfilledFootprintId = existing.fulfilledFootprintId || w.fulfilledFootprintId || null;
-      const isRemoteNewer = getRecordTimestamp(w) > getRecordTimestamp(existing);
+      const localTs = getRecordTimestamp(existing);
+      const remoteTs = getRecordTimestamp(w);
+      const isRemoteNewer = remoteTs > localTs;
+      const fulfilledFootprintId =
+        localTs !== remoteTs
+          ? (isRemoteNewer ? w.fulfilledFootprintId : existing.fulfilledFootprintId) ?? null
+          : existing.fulfilledFootprintId || w.fulfilledFootprintId || null;
 
       map.set(w.id, {
         ...(isRemoteNewer ? w : existing),

@@ -17,7 +17,20 @@ export function createApp(
   }
 
   const app = express();
-  app.use(cors());
+  app.use(
+    cors({
+      origin: (origin, cb) => {
+        if (
+          !origin ||
+          /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(origin)
+        ) {
+          cb(null, true);
+        } else {
+          cb(new Error('CORS origin not allowed'));
+        }
+      },
+    })
+  );
   app.use(express.json({ limit: '50mb' }));
   app.use('/uploads', express.static(uploadsDir));
 
@@ -158,8 +171,12 @@ export function createApp(
   });
 
   app.post('/api/trips/:tripId/days', (req, res) => {
-    const day = repo.addTripDay(req.params.tripId, req.body ?? {});
-    res.status(201).json(day);
+    try {
+      const day = repo.addTripDay(req.params.tripId, req.body ?? {});
+      res.status(201).json(day);
+    } catch (err) {
+      res.status(404).json({ error: (err as Error).message });
+    }
   });
 
   app.post('/api/trip-days/:dayId/items', (req, res) => {
@@ -202,7 +219,9 @@ export function createApp(
   });
 
   app.delete('/api/trip-items/:itemId', (req, res) => {
-    const ok = repo.deleteTripItem(req.params.itemId);
+    const keepFootprint =
+      req.query.keepFootprint === '1' || req.query.keepFootprint === 'true';
+    const ok = repo.deleteTripItem(req.params.itemId, { keepFootprint });
     if (!ok) {
       res.status(404).json({ error: 'TripItem not found' });
       return;
@@ -364,13 +383,75 @@ export function createApp(
     res.status(201).json(photo);
   });
 
+  const EXT_TO_MIME: Record<string, string> = {
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    png: 'image/png',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    avif: 'image/avif',
+    heic: 'image/heic',
+    heif: 'image/heif',
+  };
+
+  function inlineUploadUrl(url: string): string {
+    if (!url || !url.startsWith('/uploads/')) return url;
+    const baseName = path.basename(url);
+    const fullPath = path.join(uploadsDir, baseName);
+    if (!fs.existsSync(fullPath)) return url;
+    try {
+      const ext = path.extname(baseName).replace('.', '').toLowerCase();
+      const mime = EXT_TO_MIME[ext] || 'image/jpeg';
+      const base64 = fs.readFileSync(fullPath).toString('base64');
+      return `data:${mime};base64,${base64}`;
+    } catch {
+      return url;
+    }
+  }
+
   app.get('/api/backup/export', (_req, res) => {
-    res.json(repo.exportBackup());
+    const payload = repo.exportBackup();
+    const inlinedFootprints = (payload.footprints || []).map((fp) => ({
+      ...fp,
+      photos: (fp.photos || []).map((p) => ({
+        ...p,
+        url: inlineUploadUrl(p.url),
+      })),
+    }));
+    const inlinedTrips = (payload.trips || []).map((t) => ({
+      ...t,
+      coverPhoto: t.coverPhoto ? inlineUploadUrl(t.coverPhoto) : null,
+      days: (t.days || []).map((d) => ({
+        ...d,
+        items: (d.items || []).map((it) => ({
+          ...it,
+          // Dehydrate embedded footprint in backup export to prevent duplicate base64 bloat
+          footprint: null,
+        })),
+      })),
+    }));
+    res.json({
+      ...payload,
+      footprints: inlinedFootprints,
+      trips: inlinedTrips,
+    });
   });
 
   app.post('/api/backup/import', (req, res) => {
+    const body = req.body;
+    const hasValidCollection =
+      body &&
+      typeof body === 'object' &&
+      (Array.isArray(body.footprints) ||
+        Array.isArray(body.trips) ||
+        Array.isArray(body.wishes) ||
+        Array.isArray(body.companions));
+    if (!hasValidCollection) {
+      res.status(400).json({ error: 'Invalid backup payload: expected footprints, trips, wishes, or companions array' });
+      return;
+    }
     try {
-      repo.importBackup(req.body);
+      repo.importBackup(body);
       res.json({ ok: true });
     } catch (err) {
       res.status(400).json({ error: (err as Error).message });

@@ -62,7 +62,13 @@ export async function compressImage(
     return '';
   }
 
-  if (!sourceUrl || !sourceUrl.startsWith('data:image/')) {
+  const isHeicLike =
+    /^data:image\/(heic|heif)/i.test(sourceUrl) ||
+    (typeof File !== 'undefined' &&
+      dataUrlOrFile instanceof File &&
+      /\.(heic|heif)$/i.test(dataUrlOrFile.name));
+
+  if (!sourceUrl || (!sourceUrl.startsWith('data:image/') && !isHeicLike)) {
     return sourceUrl;
   }
 
@@ -74,6 +80,7 @@ export async function compressImage(
   try {
     const img = await loadImage(sourceUrl);
     if (!img.width || !img.height) {
+      if (isHeicLike) throw new Error('HEIC_UNSUPPORTED');
       return sourceUrl;
     }
 
@@ -89,7 +96,10 @@ export async function compressImage(
 
     ctx.drawImage(img, 0, 0, width, height);
     return canvas.toDataURL(mimeType, quality);
-  } catch {
+  } catch (err) {
+    if (isHeicLike) {
+      throw new Error('HEIC_UNSUPPORTED');
+    }
     return sourceUrl;
   }
 }
