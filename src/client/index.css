@@ -124,7 +124,6 @@
     background-color: var(--canvas);
     background-image: radial-gradient(var(--canvas-dot) 1.5px, transparent 1.5px);
     background-size: 20px 20px;
-    background-attachment: fixed;
   }
   [data-theme="dark"] .bg-journal-canvas {
     background-image: none;
@@ -1041,10 +1040,14 @@
 
 @media (prefers-reduced-motion: reduce) {
   .shooting-star-anim,
+  .star-twinkle,
   .journal-pull-out-anim,
   .journal-put-away-anim,
   .page-turn-next-anim,
   .page-turn-prev-anim,
+  .book-flip-r2l-anim,
+  .book-flip-l2r-anim,
+  .page-flip-shadow,
   .polaroid-deal-card,
   .polaroid-clip-anim,
   .view-fade-in {

@@ -339,7 +339,7 @@ export function App(): React.ReactElement {
           (remote.footprints.length === 0 && (merged.footprints.length > 0 || (merged.wishes?.length || 0) > 0 || merged.trips.length > 0));
         if (shouldUpload) {
           lastLocalUploadAtRef.current = Date.now();
-          await uploadToFirebase(uid, merged);
+          await uploadToFirebase(uid, merged, remote);
           lastLocalUploadAtRef.current = Date.now();
         }
 

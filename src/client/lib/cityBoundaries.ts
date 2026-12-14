@@ -10,6 +10,10 @@ export interface CityBoundaryTarget {
 }
 
 const STORAGE_KEY = 'roamlog_city_boundaries_v4';
+const NEGATIVE_STORAGE_KEY = 'roamlog_city_boundaries_miss_v1';
+const NEGATIVE_TTL_MS = 24 * 60 * 60 * 1000;
+const IDB_NAME = 'roamlog_city_boundaries_db';
+const IDB_STORE = 'boundaries';
 const MAX_CACHE_BYTES = 1_500_000;
 const POLYGON_THRESHOLD = 0.004;
 
@@ -54,8 +58,75 @@ export function pruneDistantIslands(
 }
 
 const memoryCache = new Map<string, CityBoundaryGeometry>();
+const negativeCache = new Map<string, number>();
 const inFlight = new Map<string, Promise<CityBoundaryGeometry | null>>();
 let storageLoaded = false;
+let idbHydrationPromise: Promise<void> | null = null;
+let boundaryDbPromise: Promise<IDBDatabase> | null = null;
+
+function openBoundaryIdb(): Promise<IDBDatabase> | null {
+  if (typeof indexedDB === 'undefined') return null;
+  if (boundaryDbPromise) return boundaryDbPromise;
+  boundaryDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
+    const req = indexedDB.open(IDB_NAME, 1);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(IDB_STORE)) {
+        db.createObjectStore(IDB_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => {
+      boundaryDbPromise = null;
+      reject(req.error);
+    };
+  });
+  return boundaryDbPromise;
+}
+
+function saveEntryToIdb(key: string, geom: CityBoundaryGeometry): void {
+  const dbp = openBoundaryIdb();
+  if (!dbp) return;
+  void dbp
+    .then((db) => {
+      const tx = db.transaction(IDB_STORE, 'readwrite');
+      tx.objectStore(IDB_STORE).put(geom, key);
+    })
+    .catch(() => {});
+}
+
+function hydrateFromIdbOnce(): Promise<void> {
+  if (idbHydrationPromise) return idbHydrationPromise;
+  const dbp = openBoundaryIdb();
+  if (!dbp) {
+    idbHydrationPromise = Promise.resolve();
+    return idbHydrationPromise;
+  }
+  idbHydrationPromise = dbp
+    .then(
+      (db) =>
+        new Promise<void>((resolve) => {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const store = tx.objectStore(IDB_STORE);
+          const keysReq = store.getAllKeys();
+          const valsReq = store.getAll();
+          tx.oncomplete = () => {
+            const keys = keysReq.result || [];
+            const vals = valsReq.result || [];
+            for (let i = 0; i < keys.length; i++) {
+              const k = String(keys[i]);
+              if (!memoryCache.has(k) && isCityPolygonGeometry(vals[i])) {
+                memoryCache.set(k, vals[i]);
+              }
+            }
+            resolve();
+          };
+          tx.onerror = () => resolve();
+        })
+    )
+    .catch(() => {});
+  return idbHydrationPromise;
+}
 
 export function getCityBoundaryKey(cityName: string, countryCode: string): string {
   return `${(countryCode || '').trim().toUpperCase()}:${(cityName || '').trim().toLowerCase()}`;
@@ -103,17 +174,52 @@ function loadCacheFromStorage(): void {
   if (typeof localStorage === 'undefined') return;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object') return;
-    for (const [k, v] of Object.entries(parsed)) {
-      if (isCityPolygonGeometry(v)) {
-        memoryCache.set(k, v);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (isCityPolygonGeometry(v)) {
+            memoryCache.set(k, v);
+          }
+        }
+      }
+    }
+    const rawMiss = localStorage.getItem(NEGATIVE_STORAGE_KEY);
+    if (rawMiss) {
+      const parsedMiss = JSON.parse(rawMiss) as Record<string, unknown>;
+      const now = Date.now();
+      if (parsedMiss && typeof parsedMiss === 'object') {
+        for (const [k, ts] of Object.entries(parsedMiss)) {
+          if (typeof ts === 'number' && now - ts < NEGATIVE_TTL_MS) {
+            negativeCache.set(k, ts);
+          }
+        }
       }
     }
   } catch {
     // Ignore malformed cache
   }
+}
+
+function persistNegativeCache(): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const now = Date.now();
+    const obj: Record<string, number> = {};
+    for (const [k, ts] of negativeCache.entries()) {
+      if (now - ts < NEGATIVE_TTL_MS) obj[k] = ts;
+    }
+    localStorage.setItem(NEGATIVE_STORAGE_KEY, JSON.stringify(obj));
+  } catch {
+    // ignore
+  }
+}
+
+function recordPositiveBoundary(key: string, geom: CityBoundaryGeometry): void {
+  negativeCache.delete(key);
+  memoryCache.set(key, geom);
+  persistCacheToStorage();
+  saveEntryToIdb(key, geom);
 }
 
 function persistCacheToStorage(): void {
@@ -149,14 +255,26 @@ export function getCachedCityBoundaries(): Record<string, CityBoundaryGeometry> 
 
 export function clearCityBoundaryCache(): void {
   memoryCache.clear();
+  negativeCache.clear();
   inFlight.clear();
   storageLoaded = false;
+  idbHydrationPromise = null;
   if (typeof localStorage !== 'undefined') {
     try {
       localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(NEGATIVE_STORAGE_KEY);
     } catch {
       // ignore
     }
+  }
+  const dbp = openBoundaryIdb();
+  if (dbp) {
+    void dbp
+      .then((db) => {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).clear();
+      })
+      .catch(() => {});
   }
 }
 
@@ -188,14 +306,19 @@ interface NominatimItem {
 }
 
 let lastBrowserNominatimAt = 0;
+let browserNominatimQueue: Promise<void> = Promise.resolve();
 
 async function politeBrowserFetch(url: string, fetchFn: typeof fetch, isCustomFetch: boolean): Promise<Response | null> {
   if (!isCustomFetch) {
-    const elapsed = Date.now() - lastBrowserNominatimAt;
-    if (elapsed < 1100) {
-      await new Promise((r) => setTimeout(r, 1100 - elapsed));
-    }
-    lastBrowserNominatimAt = Date.now();
+    const slot = browserNominatimQueue.then(async () => {
+      const waitMs = Math.max(0, 1100 - (Date.now() - lastBrowserNominatimAt));
+      if (waitMs > 0) {
+        await new Promise((r) => setTimeout(r, waitMs));
+      }
+      lastBrowserNominatimAt = Date.now();
+    });
+    browserNominatimQueue = slot.catch(() => {});
+    await slot;
   }
   try {
     const res = await fetchFn(url);
@@ -211,8 +334,13 @@ export async function fetchCityBoundary(
   customFetchFn?: typeof fetch
 ): Promise<CityBoundaryGeometry | null> {
   loadCacheFromStorage();
+  await hydrateFromIdbOnce();
   if (memoryCache.has(target.key)) {
     return memoryCache.get(target.key)!;
+  }
+  const missedAt = negativeCache.get(target.key);
+  if (missedAt !== undefined && Date.now() - missedAt < NEGATIVE_TTL_MS) {
+    return null;
   }
   const existing = inFlight.get(target.key);
   if (existing) return existing;
@@ -239,8 +367,7 @@ export async function fetchCityBoundary(
             const data = (await res.json()) as { geometry?: unknown };
             if (isCityPolygonGeometry(data?.geometry)) {
               const pruned = pruneDistantIslands(data.geometry, target.center);
-              memoryCache.set(target.key, pruned);
-              persistCacheToStorage();
+              recordPositiveBoundary(target.key, pruned);
               return pruned;
             }
           }
@@ -260,8 +387,7 @@ export async function fetchCityBoundary(
         if (d8 && isCityPolygonGeometry(d8.geojson)) {
           bestGeom = pruneDistantIslands(d8.geojson, target.center);
           if (d8.addresstype && WHOLE_CITY_ADDR_TYPES.has(d8.addresstype)) {
-            memoryCache.set(target.key, bestGeom);
-            persistCacheToStorage();
+            recordPositiveBoundary(target.key, bestGeom);
             return bestGeom;
           }
         }
@@ -277,8 +403,7 @@ export async function fetchCityBoundary(
         const d6 = (await rev6Res.json()) as NominatimItem;
         if (d6 && isCityPolygonGeometry(d6.geojson)) {
           const pruned = pruneDistantIslands(d6.geojson, target.center);
-          memoryCache.set(target.key, pruned);
-          persistCacheToStorage();
+          recordPositiveBoundary(target.key, pruned);
           return pruned;
         }
       } catch {
@@ -287,8 +412,7 @@ export async function fetchCityBoundary(
     }
 
     if (bestGeom) {
-      memoryCache.set(target.key, bestGeom);
-      persistCacheToStorage();
+      recordPositiveBoundary(target.key, bestGeom);
       return bestGeom;
     }
 
@@ -309,8 +433,7 @@ export async function fetchCityBoundary(
             : null;
           if (hit && isCityPolygonGeometry(hit.geojson)) {
             const pruned = pruneDistantIslands(hit.geojson, target.center);
-            memoryCache.set(target.key, pruned);
-            persistCacheToStorage();
+            recordPositiveBoundary(target.key, pruned);
             return pruned;
           }
         } catch {
@@ -319,6 +442,8 @@ export async function fetchCityBoundary(
       }
     }
 
+    negativeCache.set(target.key, Date.now());
+    persistNegativeCache();
     return null;
   })();
 

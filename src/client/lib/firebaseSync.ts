@@ -416,19 +416,63 @@ async function fitTripForFirestore(trip: Trip): Promise<Trip> {
   return { ...clean, coverPhoto: null };
 }
 
+function stableDocSignature(value: unknown): string {
+  try {
+    return JSON.stringify(stripUndefined(value));
+  } catch {
+    return '';
+  }
+}
+
 /**
- * Upload local backup payload to user's Cloud Firestore subcollections using batched writes
+ * Upload local backup payload to user's Cloud Firestore subcollections using batched writes.
+ * When `previousRemote` is provided, performs incremental diffing and only writes documents
+ * whose content actually changed, drastically reducing Firestore write ops on large accounts.
  */
-export async function uploadToFirebase(uid: string, payload: BackupPayload): Promise<void> {
+export async function uploadToFirebase(
+  uid: string,
+  payload: BackupPayload,
+  previousRemote?: BackupPayload
+): Promise<void> {
   const db = getFirebaseFirestore();
+
+  const remoteFpSig = new Map<string, string>();
+  const remoteWishSig = new Map<string, string>();
+  const remoteTripSig = new Map<string, string>();
+  const remoteCompSig = new Map<string, string>();
+  const remoteTrailSig = new Map<string, string>();
+  let remotePrefsSig: string | null = null;
+
+  if (previousRemote) {
+    for (const fp of previousRemote.footprints || []) {
+      remoteFpSig.set(fp.id, stableDocSignature(fp));
+    }
+    for (const w of previousRemote.wishes || []) {
+      remoteWishSig.set(w.id, stableDocSignature(w));
+    }
+    for (const t of previousRemote.trips || []) {
+      remoteTripSig.set(t.id, stableDocSignature(dehydrateTripForSync(t)));
+    }
+    for (const c of previousRemote.companions || []) {
+      remoteCompSig.set(c.id, stableDocSignature(c));
+    }
+    for (const tr of previousRemote.trails || []) {
+      remoteTrailSig.set(tr.id, stableDocSignature(tr));
+    }
+    if (previousRemote.polaroidPreferences) {
+      remotePrefsSig = stableDocSignature(previousRemote.polaroidPreferences);
+    }
+  }
 
   // Helper to commit batches within 400 op limits
   let currentBatch = writeBatch(db);
   let opCount = 0;
+  let totalChangedDocs = 0;
 
   async function addBatchOp(ref: any, data: any) {
     currentBatch.set(ref, stripUndefined(data), { merge: true });
     opCount++;
+    totalChangedDocs++;
     if (opCount >= 400) {
       await currentBatch.commit();
       currentBatch = writeBatch(db);
@@ -438,19 +482,32 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
 
   // 1. Footprints (auto-fit under Firestore's 1 MiB per-document limit)
   for (const fp of payload.footprints || []) {
+    if (previousRemote && remoteFpSig.get(fp.id) === stableDocSignature(fp)) {
+      continue;
+    }
     const ref = doc(db, 'users', uid, 'footprints', fp.id);
     const safeFp = await fitFootprintForFirestore(fp);
+    if (previousRemote && remoteFpSig.get(fp.id) === stableDocSignature(safeFp)) {
+      continue;
+    }
     await addBatchOp(ref, safeFp);
   }
 
   // 2. Wishes
   for (const w of payload.wishes || []) {
+    if (previousRemote && remoteWishSig.get(w.id) === stableDocSignature(w)) {
+      continue;
+    }
     const ref = doc(db, 'users', uid, 'wishes', w.id);
     await addBatchOp(ref, w);
   }
 
   // 3. Trips (dehydrated so embedded footprint photos never push a Trip doc over Firestore's 1 MiB limit)
   for (const t of payload.trips || []) {
+    const cleanTrip = dehydrateTripForSync(t);
+    if (previousRemote && remoteTripSig.get(t.id) === stableDocSignature(cleanTrip)) {
+      continue;
+    }
     const ref = doc(db, 'users', uid, 'trips', t.id);
     const safeTrip = await fitTripForFirestore(t);
     await addBatchOp(ref, safeTrip);
@@ -458,28 +515,38 @@ export async function uploadToFirebase(uid: string, payload: BackupPayload): Pro
 
   // 4. Companions
   for (const c of payload.companions || []) {
+    if (previousRemote && remoteCompSig.get(c.id) === stableDocSignature(c)) {
+      continue;
+    }
     const ref = doc(db, 'users', uid, 'companions', c.id);
     await addBatchOp(ref, c);
   }
 
   // 5. Trails (sync-safe point summary)
   for (const tr of payload.trails || []) {
+    if (previousRemote && remoteTrailSig.get(tr.id) === stableDocSignature(tr)) {
+      continue;
+    }
     const ref = doc(db, 'users', uid, 'trails', tr.id);
     await addBatchOp(ref, tr);
   }
 
   // 6. Polaroid style preferences (wall mode + per-card custom styles)
   if (payload.polaroidPreferences) {
-    const prefsRef = doc(db, 'users', uid, 'meta', 'polaroidStyles');
-    await addBatchOp(prefsRef, payload.polaroidPreferences);
+    if (!previousRemote || remotePrefsSig !== stableDocSignature(payload.polaroidPreferences)) {
+      const prefsRef = doc(db, 'users', uid, 'meta', 'polaroidStyles');
+      await addBatchOp(prefsRef, payload.polaroidPreferences);
+    }
   }
 
-  // 7. Meta doc
-  const metaRef = doc(db, 'users', uid, 'meta', 'sync');
-  await addBatchOp(metaRef, {
-    lastModified: new Date().toISOString(),
-    photoCount: (payload.footprints || []).reduce((acc, f) => acc + (f.photos?.length || 0), 0),
-  });
+  // 7. Meta doc (write when doing full upload or when at least one doc changed)
+  if (!previousRemote || totalChangedDocs > 0) {
+    const metaRef = doc(db, 'users', uid, 'meta', 'sync');
+    await addBatchOp(metaRef, {
+      lastModified: new Date().toISOString(),
+      photoCount: (payload.footprints || []).reduce((acc, f) => acc + (f.photos?.length || 0), 0),
+    });
+  }
 
   if (opCount > 0) {
     await currentBatch.commit();

@@ -419,9 +419,11 @@ export function StampCabinetModal({
     toSpread: number;
   } | null>(null);
 
+  const isRendered = isOpen || isClosing;
+
   const userBadges = useMemo(
-    () => evaluateBadges(footprints, trails, wishes),
-    [footprints, trails, wishes]
+    () => (isRendered ? evaluateBadges(footprints, trails, wishes) : []),
+    [isRendered, footprints, trails, wishes]
   );
   const badgeMap = useMemo(
     () => new Map(userBadges.map((b) => [b.badgeId, b])),

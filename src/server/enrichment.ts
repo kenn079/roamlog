@@ -128,8 +128,9 @@ export class EnrichmentService {
   private weatherCache = new Map<string, WeatherInfo | null>();
   private geoCache = new Map<string, ReverseGeoResult | null>();
   private searchCache = new Map<string, PlaceSearchResult[]>();
-  private boundaryCache = new Map<string, CityBoundaryGeometry>();
+  private boundaryCache = new Map<string, CityBoundaryGeometry | null>();
   private lastNominatimAt = 0;
+  private nominatimQueue: Promise<void> = Promise.resolve();
 
   constructor(fetchFn: typeof fetch = globalThis.fetch) {
     this.fetchFn = fetchFn;
@@ -137,11 +138,15 @@ export class EnrichmentService {
 
   private async politeNominatimFetch(url: string): Promise<Response | null> {
     if (this.fetchFn === globalThis.fetch) {
-      const elapsed = Date.now() - this.lastNominatimAt;
-      if (elapsed < 1050) {
-        await new Promise((r) => setTimeout(r, 1050 - elapsed));
-      }
-      this.lastNominatimAt = Date.now();
+      const slot = this.nominatimQueue.then(async () => {
+        const waitMs = Math.max(0, 1050 - (Date.now() - this.lastNominatimAt));
+        if (waitMs > 0) {
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+        this.lastNominatimAt = Date.now();
+      });
+      this.nominatimQueue = slot.catch(() => {});
+      await slot;
     }
     try {
       const res = await this.fetchFn(url, {
@@ -245,6 +250,7 @@ export class EnrichmentService {
       }
     }
 
+    this.boundaryCache.set(cacheKey, null);
     return { geometry: null };
   }
 

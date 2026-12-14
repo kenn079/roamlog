@@ -1198,7 +1198,7 @@ export function WorldMapView({
     }
   }, [fogEnabled, mapReady]);
 
-  // Update trails, flight arcs, and fog mask data sources
+  // Update user trails source independently so footprint edits/filters never re-upload 200k trail vertices
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -1207,7 +1207,16 @@ export function WorldMapView({
       if (trailsSrc?.setData) {
         trailsSrc.setData(generateTrailsGeoJSON(trails) as any);
       }
+    } catch {
+      // Ignore update errors before style ready
+    }
+  }, [trails, mapReady]);
 
+  // Update flight arcs and fog mask data sources
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    try {
       const arcsSrc = map.getSource('flight-arcs') as maplibregl.GeoJSONSource | undefined;
       if (arcsSrc?.setData) {
         const arcs = extractFlightArcsFromFootprints(activeFootprints);
