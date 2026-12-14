@@ -185,18 +185,27 @@ const CONTINENT_MAP: Record<string, string> = {
   // Asia
   TW: 'AS', JP: 'AS', KR: 'AS', CN: 'AS', HK: 'AS', MO: 'AS', TH: 'AS', VN: 'AS',
   SG: 'AS', MY: 'AS', ID: 'AS', PH: 'AS', IN: 'AS', NP: 'AS', TR: 'AS', AE: 'AS',
+  KH: 'AS', LA: 'AS', MM: 'AS', BN: 'AS', MV: 'AS', LK: 'AS', BD: 'AS', PK: 'AS',
+  MN: 'AS', KZ: 'AS', UZ: 'AS', GE: 'AS', AM: 'AS', AZ: 'AS', IL: 'AS', JO: 'AS',
+  QA: 'AS', OM: 'AS', SA: 'AS',
   // Europe
   FR: 'EU', GB: 'EU', UK: 'EU', DE: 'EU', IT: 'EU', ES: 'EU', CH: 'EU', NL: 'EU',
   AT: 'EU', BE: 'EU', CZ: 'EU', IS: 'EU', NO: 'EU', SE: 'EU', FI: 'EU', DK: 'EU',
-  PT: 'EU', GR: 'EU',
+  PT: 'EU', GR: 'EU', PL: 'EU', HR: 'EU', IE: 'EU', HU: 'EU', RO: 'EU', BG: 'EU',
+  SK: 'EU', SI: 'EU', LT: 'EU', LV: 'EU', EE: 'EU', UA: 'EU', RS: 'EU', BA: 'EU',
+  ME: 'EU', LU: 'EU', MT: 'EU', CY: 'EU', MC: 'EU', VA: 'EU',
   // North America
-  US: 'NA', CA: 'NA', MX: 'NA',
+  US: 'NA', CA: 'NA', MX: 'NA', CU: 'NA', JM: 'NA', CR: 'NA', PA: 'NA', DO: 'NA',
+  PR: 'NA', BS: 'NA', GT: 'NA',
   // South America
-  BR: 'SA', AR: 'SA', CL: 'SA', PE: 'SA', CO: 'SA',
+  BR: 'SA', AR: 'SA', CL: 'SA', PE: 'SA', CO: 'SA', UY: 'SA', EC: 'SA', BO: 'SA',
+  PY: 'SA', VE: 'SA',
   // Oceania
-  AU: 'OC', NZ: 'OC', FJ: 'OC',
+  AU: 'OC', NZ: 'OC', FJ: 'OC', PG: 'OC', WS: 'OC', VU: 'OC', PF: 'OC', NC: 'OC',
+  GU: 'OC',
   // Africa
-  ZA: 'AF', EG: 'AF', MA: 'AF', KE: 'AF', TZ: 'AF',
+  ZA: 'AF', EG: 'AF', MA: 'AF', KE: 'AF', TZ: 'AF', NG: 'AF', GH: 'AF', TN: 'AF',
+  ET: 'AF', NA: 'AF', BW: 'AF', MU: 'AF', SC: 'AF', MG: 'AF',
 };
 
 // Taiwan 4 Extremes: [lat, lng, name]
@@ -207,11 +216,29 @@ const TAIWAN_EXTREMES = [
   { name: '極西國聖燈塔', lat: 23.101, lng: 120.035 },
 ];
 
-const ISLAND_KEYWORDS = [
-  '澎湖', '金門', '馬祖', '綠島', '蘭嶼', '小琉球', '龜山島', '琉球', '望安', '七美',
-  '吉貝', '東引', '南竿', '北竿', '烈嶼', '沖繩', '濟州', '峇里', '普吉', '蘇梅',
-  '宿霧', '關島', '夏威夷', '塞班', '斐濟', '冰島', '大溪地', '馬爾地夫', '聖托里尼',
-  'okinawa', 'jeju', 'bali', 'phuket', 'hawaii', 'guam', 'cebu', 'santorini',
+// Canonical island groups so one island (e.g. 小琉球 vs 琉球, 沖繩 vs okinawa) never double-counts
+const ISLAND_KEYWORD_GROUPS: Array<{ id: string; keywords: string[] }> = [
+  { id: 'xiaoliuqiu', keywords: ['小琉球'] },
+  { id: 'penghu', keywords: ['澎湖', '望安', '七美', '吉貝'] },
+  { id: 'kinmen', keywords: ['金門', '烈嶼'] },
+  { id: 'matsu', keywords: ['馬祖', '東引', '南竿', '北竿'] },
+  { id: 'green-island', keywords: ['綠島'] },
+  { id: 'lanyu', keywords: ['蘭嶼'] },
+  { id: 'guishan', keywords: ['龜山島'] },
+  { id: 'okinawa', keywords: ['沖繩', 'okinawa', '琉球'] },
+  { id: 'jeju', keywords: ['濟州', 'jeju'] },
+  { id: 'bali', keywords: ['峇里', 'bali'] },
+  { id: 'phuket', keywords: ['普吉', 'phuket'] },
+  { id: 'samui', keywords: ['蘇梅', 'samui'] },
+  { id: 'cebu', keywords: ['宿霧', 'cebu'] },
+  { id: 'guam', keywords: ['關島', 'guam'] },
+  { id: 'hawaii', keywords: ['夏威夷', 'hawaii'] },
+  { id: 'saipan', keywords: ['塞班', 'saipan'] },
+  { id: 'fiji', keywords: ['斐濟', 'fiji'] },
+  { id: 'iceland', keywords: ['冰島', 'iceland'] },
+  { id: 'tahiti', keywords: ['大溪地', 'tahiti'] },
+  { id: 'maldives', keywords: ['馬爾地夫', 'maldives'] },
+  { id: 'santorini', keywords: ['聖托里尼', 'santorini'] },
 ];
 
 /**
@@ -251,8 +278,6 @@ export function evaluateBadges(
     const rawCity = (fp.cityName || '').trim();
     if (rawCity) {
       citySet.add(rawCity.toLowerCase());
-    } else if (fp.title) {
-      citySet.add(fp.title.trim().toLowerCase());
     }
 
     if (fp.countryCode) {
@@ -264,22 +289,39 @@ export function evaluateBadges(
 
     totalPhotos += fp.photos?.length || 0;
 
-    // Date & Season analysis
-    const dateStr = fp.visitedAt || fp.createdAt;
-    if (dateStr) {
-      const d = new Date(dateStr);
-      if (!isNaN(d.getTime())) {
-        const hour = d.getHours();
+    // Night-owl check: only inspect timestamps that include time-of-day (visitedAt with 'T', or createdAt)
+    const timeSource =
+      fp.visitedAt && fp.visitedAt.includes('T') ? fp.visitedAt : fp.createdAt || '';
+    if (timeSource) {
+      const dtTime = new Date(timeSource);
+      if (!isNaN(dtTime.getTime())) {
+        const hour = dtTime.getHours();
         if (hour >= 22 || hour < 4) {
           nightOwlVisited = true;
         }
-
-        const month = d.getMonth(); // 0 to 11
-        if (month >= 2 && month <= 4) seasonsSet.add('spring');
-        else if (month >= 5 && month <= 7) seasonsSet.add('summer');
-        else if (month >= 8 && month <= 10) seasonsSet.add('autumn');
-        else seasonsSet.add('winter');
       }
+    }
+
+    // Season analysis: parse calendar month directly from YYYY-MM(-DD) to avoid UTC day shift
+    const dateStr = fp.visitedAt || fp.createdAt || '';
+    const monthMatch = /^\d{4}-(\d{2})/.exec(dateStr.trim());
+    let monthZeroBased: number | null = null;
+    if (monthMatch) {
+      const parsedMonth = Number(monthMatch[1]);
+      if (parsedMonth >= 1 && parsedMonth <= 12) {
+        monthZeroBased = parsedMonth - 1;
+      }
+    } else if (dateStr) {
+      const d = new Date(dateStr);
+      if (!isNaN(d.getTime())) {
+        monthZeroBased = d.getMonth();
+      }
+    }
+    if (monthZeroBased !== null) {
+      if (monthZeroBased >= 2 && monthZeroBased <= 4) seasonsSet.add('spring');
+      else if (monthZeroBased >= 5 && monthZeroBased <= 7) seasonsSet.add('summer');
+      else if (monthZeroBased >= 8 && monthZeroBased <= 10) seasonsSet.add('autumn');
+      else seasonsSet.add('winter');
     }
 
     // Altitude
@@ -295,10 +337,14 @@ export function evaluateBadges(
       hasSeaLevel = true;
     }
 
-    // Islands
-    for (const kw of ISLAND_KEYWORDS) {
-      if (textDesc.includes(kw)) {
-        visitedIslands.add(kw);
+    // Islands (strip 小琉球 before testing 琉球 so 小琉球 never double-counts as Okinawa)
+    let islandScanText = textDesc;
+    for (const group of ISLAND_KEYWORD_GROUPS) {
+      if (group.keywords.some((kw) => islandScanText.includes(kw))) {
+        visitedIslands.add(group.id);
+        if (group.id === 'xiaoliuqiu') {
+          islandScanText = islandScanText.replace(/小琉球/g, '');
+        }
       }
     }
 
@@ -322,15 +368,15 @@ export function evaluateBadges(
         polarClose = true;
       }
 
-      // Coordinate based offshore islands (Taiwan)
-      if (lat >= 23.1 && lat <= 23.8 && lng >= 119.3 && lng <= 119.7) visitedIslands.add('澎湖');
-      if (lat >= 24.3 && lat <= 24.6 && lng >= 118.2 && lng <= 118.5) visitedIslands.add('金門');
-      if (lat >= 25.9 && lat <= 26.3 && lng >= 119.8 && lng <= 120.6) visitedIslands.add('馬祖');
-      if (lat >= 22.6 && lat <= 22.8 && lng >= 121.4 && lng <= 121.6) visitedIslands.add('綠島');
-      if (lat >= 21.9 && lat <= 22.2 && lng >= 121.4 && lng <= 121.7) visitedIslands.add('蘭嶼');
-      if (lat >= 22.3 && lat <= 22.4 && lng >= 120.3 && lng <= 120.4) visitedIslands.add('小琉球');
-      if (lat >= 26.0 && lat <= 27.0 && lng >= 127.5 && lng <= 128.5) visitedIslands.add('沖繩');
-      if (lat >= 33.1 && lat <= 33.6 && lng >= 126.1 && lng <= 126.9) visitedIslands.add('濟州');
+      // Coordinate based offshore islands (use canonical group IDs matching ISLAND_KEYWORD_GROUPS)
+      if (lat >= 23.1 && lat <= 23.8 && lng >= 119.3 && lng <= 119.7) visitedIslands.add('penghu');
+      if (lat >= 24.3 && lat <= 24.6 && lng >= 118.2 && lng <= 118.5) visitedIslands.add('kinmen');
+      if (lat >= 25.9 && lat <= 26.3 && lng >= 119.8 && lng <= 120.6) visitedIslands.add('matsu');
+      if (lat >= 22.6 && lat <= 22.8 && lng >= 121.4 && lng <= 121.6) visitedIslands.add('green-island');
+      if (lat >= 21.9 && lat <= 22.2 && lng >= 121.4 && lng <= 121.7) visitedIslands.add('lanyu');
+      if (lat >= 22.3 && lat <= 22.4 && lng >= 120.3 && lng <= 120.4) visitedIslands.add('xiaoliuqiu');
+      if (lat >= 26.0 && lat <= 27.0 && lng >= 127.5 && lng <= 128.5) visitedIslands.add('okinawa');
+      if (lat >= 33.1 && lat <= 33.6 && lng >= 126.1 && lng <= 126.9) visitedIslands.add('jeju');
     }
   }
 

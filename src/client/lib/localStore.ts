@@ -20,12 +20,22 @@ function emptyStore(): StaticLocalStore {
   return { companions: [], footprints: [], trips: [], wishes: [] };
 }
 
+function dehydrateTrips(trips: Trip[]): Trip[] {
+  return trips.map((t) => ({
+    ...t,
+    days: (t.days || []).map((d) => ({
+      ...d,
+      items: (d.items || []).map((it) => (it.footprint ? { ...it, footprint: null } : it)),
+    })),
+  }));
+}
+
 function normalizeStore(parsed: Partial<StaticLocalStore> | null | undefined): StaticLocalStore {
   if (!parsed || typeof parsed !== 'object') return emptyStore();
   return {
     companions: Array.isArray(parsed.companions) ? parsed.companions : [],
     footprints: Array.isArray(parsed.footprints) ? parsed.footprints : [],
-    trips: Array.isArray(parsed.trips) ? parsed.trips : [],
+    trips: Array.isArray(parsed.trips) ? dehydrateTrips(parsed.trips) : [],
     wishes: Array.isArray(parsed.wishes) ? parsed.wishes : [],
   };
 }
@@ -160,7 +170,8 @@ export async function writeLocalStore(store: StaticLocalStore): Promise<void> {
   if (db) {
     idbCache = normalized;
     await writeToIdb(db, normalized);
-    if (typeof localStorage !== 'undefined') {
+    // Avoid blocking main thread with giant JSON.stringify once store grows beyond small footprints
+    if (typeof localStorage !== 'undefined' && normalized.footprints.length <= 25) {
       try {
         const serialized = JSON.stringify(normalized);
         if (serialized.length < 1_500_000) {

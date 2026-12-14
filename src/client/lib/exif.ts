@@ -1,6 +1,7 @@
 import exifr from 'exifr';
 import type { Coordinates } from '../../shared/types';
 import { compressImage } from './image';
+import { formatLocalDate } from './dateUtils';
 
 export interface ParsedPhotoDraft {
   id: string;
@@ -35,7 +36,10 @@ export async function extractPhotoMetadata(
   let dataUrl = '';
   try {
     dataUrl = await readDataUrlFn(file);
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === 'HEIC_UNSUPPORTED') {
+      throw err;
+    }
     dataUrl = '';
   }
 
@@ -53,12 +57,16 @@ export async function extractPhotoMetadata(
       }
       const rawDate = tags.DateTimeOriginal || tags.CreateDate || tags.ModifyDate;
       if (rawDate instanceof Date && !Number.isNaN(rawDate.getTime())) {
-        visitedAt = rawDate.toISOString().slice(0, 10);
+        visitedAt = formatLocalDate(rawDate);
       } else if (typeof rawDate === 'string' && rawDate.trim()) {
-        const normalized = rawDate.replace(/^(\d{4}):(\d{2}):(\d{2})/, '$1-$2-$3');
-        const dt = new Date(normalized);
-        if (!Number.isNaN(dt.getTime())) {
-          visitedAt = dt.toISOString().slice(0, 10);
+        const directMatch = /^(\d{4})[:-](\d{2})[:-](\d{2})/.exec(rawDate.trim());
+        if (directMatch) {
+          visitedAt = `${directMatch[1]}-${directMatch[2]}-${directMatch[3]}`;
+        } else {
+          const dt = new Date(rawDate);
+          if (!Number.isNaN(dt.getTime())) {
+            visitedAt = formatLocalDate(dt);
+          }
         }
       }
     }

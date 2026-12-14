@@ -15,3 +15,9 @@ const remaining = Math.max(0, minSplashMs - (Date.now() - splashStart));
 window.setTimeout(() => {
   (window as any).__hideRoamLogSplash?.();
 }, remaining);
+
+if ((import.meta as { env?: { PROD?: boolean } }).env?.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}

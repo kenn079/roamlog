@@ -7,6 +7,7 @@ import {
   parseGoogleOnDeviceTimeline,
   parseGeoJSONTracks,
   parseGPXString,
+  parseKMLString,
 } from '../lib/trailParser';
 import { saveTrails } from '../lib/trailStorage';
 import type { Trail } from '../../shared/types';
@@ -53,8 +54,14 @@ export function TimelineImportModal({
       setConfirmClearAll(false);
       setErrorMessage(null);
       setIsDragging(false);
+      return;
     }
-  }, [isOpen]);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isProcessing) onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, isProcessing, onClose]);
 
   if (!isOpen) return null;
 
@@ -76,49 +83,45 @@ export function TimelineImportModal({
         setProgressText(`正在解析 ${file.name}...`);
 
         const text = await readFileAsText(file);
-        const format = detectFileFormat(text);
+        const trimmed = text.trim();
+        const baseName = file.name.replace(/\.[^/.]+$/, '');
 
         let parsed: Trail[] = [];
-        if (format === 'google-records') {
-          const json = JSON.parse(text);
-          parsed = parseGoogleTakeoutRecords(json, file.name.replace(/\.[^/.]+$/, ''));
-        } else if (format === 'google-semantic') {
-          const json = JSON.parse(text);
-          parsed = parseGoogleSemanticTimeline(json, file.name.replace(/\.[^/.]+$/, ''));
-        } else if (format === 'google-on-device') {
-          const json = JSON.parse(text);
-          parsed = parseGoogleOnDeviceTimeline(json, file.name.replace(/\.[^/.]+$/, ''));
-        } else if (format === 'geojson') {
-          const json = JSON.parse(text);
-          parsed = parseGeoJSONTracks(json, file.name.replace(/\.[^/.]+$/, ''));
-        } else if (format === 'gpx') {
-          parsed = parseGPXString(text, file.name.replace(/\.[^/.]+$/, ''));
+        let parsedJson: any = null;
+
+        if (trimmed.startsWith('<')) {
+          const xmlFormat = detectFileFormat(trimmed);
+          if (xmlFormat === 'gpx') {
+            parsed = parseGPXString(text, baseName);
+          } else if (xmlFormat === 'kml') {
+            parsed = parseKMLString(text, baseName);
+          } else {
+            throw new Error(`無法辨識檔案格式: ${file.name}。請確認為 Google 時間軸 JSON、GeoJSON、GPX 或 KML 檔案。`);
+          }
         } else {
           try {
-            const json = JSON.parse(text);
-            if (Array.isArray(json.semanticSegments) || Array.isArray(json.rawSignals)) {
-              parsed = parseGoogleOnDeviceTimeline(json, file.name.replace(/\.[^/.]+$/, ''));
-            } else if (Array.isArray(json.locations)) {
-              parsed = parseGoogleTakeoutRecords(json, file.name.replace(/\.[^/.]+$/, ''));
-            } else if (Array.isArray(json.timelineObjects)) {
-              parsed = parseGoogleSemanticTimeline(json, file.name.replace(/\.[^/.]+$/, ''));
-            } else if (json.type === 'FeatureCollection' || json.type === 'Feature') {
-              parsed = parseGeoJSONTracks(json, file.name.replace(/\.[^/.]+$/, ''));
-            }
+            parsedJson = JSON.parse(trimmed);
           } catch {
-            throw new Error(`無法辨識檔案格式: ${file.name}。請確認為 Google 時間軸 JSON、GeoJSON 或 GPX 檔案。`);
+            throw new Error(`無法辨識檔案格式: ${file.name}。請確認為 Google 時間軸 JSON、GeoJSON、GPX 或 KML 檔案。`);
+          }
+          const format = detectFileFormat(parsedJson);
+          if (format === 'google-records') {
+            parsed = parseGoogleTakeoutRecords(parsedJson, baseName);
+          } else if (format === 'google-semantic') {
+            parsed = parseGoogleSemanticTimeline(parsedJson, baseName);
+          } else if (format === 'google-on-device') {
+            parsed = parseGoogleOnDeviceTimeline(parsedJson, baseName);
+          } else if (format === 'geojson') {
+            parsed = parseGeoJSONTracks(parsedJson, baseName);
           }
         }
 
         if (parsed.length === 0) {
           let extraInfo = '';
-          try {
-            const sampleJson = JSON.parse(text);
-            if (sampleJson && typeof sampleJson === 'object') {
-              const keys = Object.keys(sampleJson).slice(0, 6).join(', ');
-              extraInfo = ` (偵測到欄位: ${keys || '空物件'})`;
-            }
-          } catch {}
+          if (parsedJson && typeof parsedJson === 'object') {
+            const keys = Object.keys(parsedJson).slice(0, 6).join(', ');
+            extraInfo = ` (偵測到欄位: ${keys || '空物件'})`;
+          }
           throw new Error(`檔案中未包含有效之經緯度軌跡數據${extraInfo}。請確認此時間軸檔案有記錄出行移動軌跡。`);
         }
 
@@ -228,6 +231,9 @@ export function TimelineImportModal({
             </span>
             <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-surface text-ink-soft border border-line">
               .gpx
+            </span>
+            <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-surface text-ink-soft border border-line">
+              .kml
             </span>
           </div>
 

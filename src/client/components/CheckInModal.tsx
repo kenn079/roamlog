@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   Search,
@@ -13,6 +13,7 @@ import {
 import { api, isSafePhotoUrl } from '../lib/api';
 import { compressImage } from '../lib/image';
 import { extractPhotoMetadata } from '../lib/exif';
+import { formatLocalDate } from '../lib/dateUtils';
 import { findMatchingTripDay } from '../lib/tripDateMatch';
 import type {
   Companion,
@@ -28,6 +29,10 @@ export interface CheckInModalProps {
   trips: Trip[];
   initialCoordinates?: Coordinates | null;
   initialTitle?: string;
+  initialCountryCode?: string;
+  initialCountryName?: string;
+  initialCityName?: string;
+  initialNote?: string;
   preselectedTripDay?: { tripId: string; tripDayId: string } | null;
   onCreated: (footprint?: Footprint) => void;
   onCompanionCreated: (c: Companion) => void;
@@ -39,6 +44,10 @@ export function CheckInModal({
   trips,
   initialCoordinates,
   initialTitle,
+  initialCountryCode,
+  initialCountryName,
+  initialCityName,
+  initialNote,
   preselectedTripDay,
   onCreated,
   onCompanionCreated,
@@ -63,17 +72,27 @@ export function CheckInModal({
   const [coordinates, setCoordinates] = useState<Coordinates>(
     initialCoordinates ?? { lat: 25.0339, lng: 121.5645 }
   );
-  const [countryCode, setCountryCode] = useState('');
-  const [countryName, setCountryName] = useState('');
-  const [cityName, setCityName] = useState('');
+  const [countryCode, setCountryCode] = useState(initialCountryCode ?? '');
+  const [countryName, setCountryName] = useState(initialCountryName ?? '');
+  const [cityName, setCityName] = useState(initialCityName ?? '');
   const [monthOnlyMode, setMonthOnlyMode] = useState(false);
-  const [visitedAt, setVisitedAt] = useState(() => new Date().toISOString().slice(0, 10));
+  const [visitedAt, setVisitedAt] = useState(() => {
+    if (preselectedTripDay) {
+      const trip = trips.find((t) => t.id === preselectedTripDay.tripId);
+      const day = trip?.days.find((d) => d.id === preselectedTripDay.tripDayId);
+      if (day?.date) return day.date;
+    }
+    return formatLocalDate();
+  });
   const [weather, setWeather] = useState<WeatherInfo | null>(null);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(initialNote ?? '');
   const [rating, setRating] = useState<number | null>(5);
   const [selectedCompanionIds, setSelectedCompanionIds] = useState<string[]>([]);
   const [newCompanionName, setNewCompanionName] = useState('');
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [locatingGps, setLocatingGps] = useState(false);
   const [selectedTripId, setSelectedTripId] = useState<string>(
     preselectedTripDay?.tripId ?? ''
   );
@@ -81,6 +100,15 @@ export function CheckInModal({
     preselectedTripDay?.tripDayId ?? ''
   );
   const [saving, setSaving] = useState(false);
+  const enrichSeqRef = useRef(0);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onClose]);
 
   useEffect(() => {
     if (initialCoordinates) {
@@ -90,8 +118,10 @@ export function CheckInModal({
   }, [initialCoordinates]);
 
   async function triggerEnrich(coords: Coordinates, dateStr: string) {
+    const seq = ++enrichSeqRef.current;
     try {
       const res = await api.enrich(coords, dateStr);
+      if (seq !== enrichSeqRef.current) return;
       if (res.weather) setWeather(res.weather);
       if (res.geo) {
         if (res.geo.countryCode) setCountryCode(res.geo.countryCode);
@@ -136,67 +166,89 @@ export function CheckInModal({
   }
 
   function handleUseCurrentGps() {
-    if (!navigator.geolocation) return;
-    navigator.geolocation.getCurrentPosition((pos) => {
-      const coords = {
-        lat: Number(pos.coords.latitude.toFixed(6)),
-        lng: Number(pos.coords.longitude.toFixed(6)),
-      };
-      setCoordinates(coords);
-      setHasManualLocation(true);
-      triggerEnrich(coords, visitedAt);
-    });
+    if (!navigator.geolocation) {
+      setStatusError('此瀏覽器不支援 GPS 定位功能。');
+      return;
+    }
+    setStatusError(null);
+    setLocatingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocatingGps(false);
+        const coords = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        setCoordinates(coords);
+        setHasManualLocation(true);
+        triggerEnrich(coords, visitedAt);
+      },
+      () => {
+        setLocatingGps(false);
+        setStatusError('無法取得 GPS 定位，請檢查瀏覽器位置權限或直接搜尋地名。');
+      }
+    );
   }
 
   async function handlePhotoUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (!files.length) return;
+    setStatusError(null);
+    setUploadingPhotos(true);
     let appliedExifDate = false;
-    for (const file of files) {
-      if (file.type === 'image/svg+xml') continue;
-      try {
-        if (!appliedExifDate) {
-          try {
-            const meta = await extractPhotoMetadata(file);
-            const exifDate = meta.visitedAt ? meta.visitedAt.slice(0, 10) : null;
-            if (exifDate) {
-              appliedExifDate = true;
-              setMonthOnlyMode(false);
-              setVisitedAt(exifDate);
-              if (meta.coordinates && !hasManualLocation) {
-                setCoordinates(meta.coordinates);
-                triggerEnrich(meta.coordinates, exifDate);
-              } else {
-                triggerEnrich(coordinates, exifDate);
-              }
-              if (selectedTripId) {
-                const tripObj = trips.find((t) => t.id === selectedTripId);
-                const matched = findMatchingTripDay(tripObj, exifDate);
-                if (matched) setSelectedTripDayId(matched.id);
-              }
-            } else if (meta.coordinates && !hasManualLocation) {
-              setCoordinates(meta.coordinates);
-              triggerEnrich(meta.coordinates, visitedAt);
-            }
-          } catch {
-            // EXIF extraction is best-effort
-          }
-        }
-        const compressed = await compressImage(file);
-        if (!compressed || !isSafePhotoUrl(compressed)) continue;
+    try {
+      for (const file of files) {
+        if (file.type === 'image/svg+xml') continue;
         try {
-          const uploaded = await api.uploadPhoto(compressed, file.name);
-          setPhotos((prev) => [...prev, uploaded]);
-        } catch {
-          if (isSafePhotoUrl(compressed)) {
-            setPhotos((prev) => [
-              ...prev,
-              { id: `local-${Date.now()}`, url: compressed, caption: file.name },
-            ]);
+          if (!appliedExifDate) {
+            try {
+              const meta = await extractPhotoMetadata(file);
+              const exifDate = meta.visitedAt ? meta.visitedAt.slice(0, 10) : null;
+              if (exifDate) {
+                appliedExifDate = true;
+                setMonthOnlyMode(false);
+                setVisitedAt(exifDate);
+                if (meta.coordinates && !hasManualLocation) {
+                  setCoordinates(meta.coordinates);
+                  triggerEnrich(meta.coordinates, exifDate);
+                } else {
+                  triggerEnrich(coordinates, exifDate);
+                }
+                if (selectedTripId) {
+                  const tripObj = trips.find((t) => t.id === selectedTripId);
+                  const matched = findMatchingTripDay(tripObj, exifDate);
+                  if (matched) setSelectedTripDayId(matched.id);
+                }
+              } else if (meta.coordinates && !hasManualLocation) {
+                setCoordinates(meta.coordinates);
+                triggerEnrich(meta.coordinates, visitedAt);
+              }
+            } catch {
+              // EXIF extraction is best-effort
+            }
+          }
+          const compressed = await compressImage(file);
+          if (!compressed || !isSafePhotoUrl(compressed)) continue;
+          try {
+            const uploaded = await api.uploadPhoto(compressed, file.name);
+            setPhotos((prev) => [...prev, uploaded]);
+          } catch {
+            if (isSafePhotoUrl(compressed)) {
+              setPhotos((prev) => [
+                ...prev,
+                { id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, url: compressed, caption: file.name },
+              ]);
+            }
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message === 'HEIC_UNSUPPORTED') {
+            setStatusError(`此瀏覽器不支援直接解析 HEIC 照片（${file.name}），請先轉成 JPG 或 PNG 後上傳。`);
           }
         }
-      } catch {
-        // Ignore corrupted file upload
       }
+    } finally {
+      setUploadingPhotos(false);
     }
   }
 
@@ -253,6 +305,8 @@ export function CheckInModal({
         onCreated(fp);
       }
       onClose();
+    } catch {
+      setStatusError('儲存踩點失敗，請稍後再試。');
     } finally {
       setSaving(false);
     }
@@ -305,10 +359,11 @@ export function CheckInModal({
             <button
               type="button"
               onClick={handleUseCurrentGps}
+              disabled={locatingGps}
               title="使用目前 GPS 定位"
               className="btn-soft px-3 py-2 text-sm"
             >
-              <Navigation className="w-4 h-4 text-moss" />
+              <Navigation className={`w-4 h-4 text-moss ${locatingGps ? 'animate-pulse' : ''}`} />
             </button>
           </div>
 
@@ -331,6 +386,11 @@ export function CheckInModal({
           {searchEmpty && (
             <p className="mt-1.5 text-xs text-ink-soft px-1">
               找不到符合的地點，請嘗試其他關鍵字。
+            </p>
+          )}
+          {statusError && (
+            <p className="mt-1.5 text-xs text-danger px-1">
+              {statusError}
             </p>
           )}
         </div>
@@ -409,14 +469,24 @@ export function CheckInModal({
 
           {/* Photo Upload & Preview */}
           <div>
-            <label className="block text-xs text-ink-soft mb-1.5">拍立得照片</label>
+            <label className="block text-xs text-ink-soft mb-1.5">
+              拍立得照片{uploadingPhotos ? '（處理中...）' : ''}
+            </label>
             <div className="flex items-center gap-2 flex-wrap">
               {photos.map((p) => (
                 <div
                   key={p.id}
-                  className="w-16 h-16 rounded-xl overflow-hidden border border-line"
+                  className="relative w-16 h-16 rounded-xl overflow-hidden border border-line group"
                 >
                   <img src={p.url} alt="" className="w-full h-full object-cover" />
+                  <button
+                    type="button"
+                    aria-label="移除照片"
+                    onClick={() => setPhotos((prev) => prev.filter((item) => item.id !== p.id))}
+                    className="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-danger transition cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </div>
               ))}
               <label className="w-16 h-16 rounded-xl border border-dashed border-line hover:border-accent flex flex-col items-center justify-center text-ink-soft hover:text-accent cursor-pointer transition bg-surface-2/50">
@@ -492,6 +562,12 @@ export function CheckInModal({
                 type="text"
                 value={newCompanionName}
                 onChange={(e) => setNewCompanionName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleAddCompanion();
+                  }
+                }}
                 placeholder="新增旅伴標籤（如：家人、小美、獨旅）"
                 className="field flex-1 px-3 py-1.5 text-xs"
               />
@@ -568,10 +644,10 @@ export function CheckInModal({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || uploadingPhotos}
               className="btn-cta-gradient px-6 py-2 text-sm rounded-full font-bold"
             >
-              {saving ? '儲存中...' : '儲存踩點'}
+              {saving ? '儲存中...' : uploadingPhotos ? '照片處理中...' : '儲存踩點'}
             </button>
           </div>
         </form>

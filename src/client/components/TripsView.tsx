@@ -17,6 +17,7 @@ import {
   Navigation,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { formatLocalDate, parseLocalDateParts } from '../lib/dateUtils';
 import { EmptyCamp } from './CampDecor';
 import type { Companion, Coordinates, Footprint, Trip, TripItem, TripStatus } from '../../shared/types';
 
@@ -43,7 +44,11 @@ export interface TripsViewProps {
   onOpenLiveCheckIn?: (tripId: string, tripDayId: string) => void;
   onViewTripOnMap?: (tripId: string, routeCoordinates: Coordinates[]) => void;
   onDeleteTrip?: (tripId: string) => Promise<void> | void;
-  onDeleteTripItem?: (itemId: string, linkedFootprintId?: string | null) => Promise<void> | void;
+  onDeleteTripItem?: (
+    itemId: string,
+    linkedFootprintId?: string | null,
+    keepFootprint?: boolean
+  ) => Promise<void> | void;
 }
 
 export function computeTripRouteCoordinates(trip: Trip): Coordinates[] {
@@ -60,23 +65,20 @@ export function computeTripRouteCoordinates(trip: Trip): Coordinates[] {
 }
 
 function formatDaySquircle(tripStartDate?: string | null, dayDate?: string | null, dayNumber = 1) {
-  let targetDate: Date | null = null;
-  if (dayDate) {
-    targetDate = new Date(dayDate);
-  } else if (tripStartDate) {
-    const base = new Date(tripStartDate);
-    base.setDate(base.getDate() + (dayNumber - 1));
-    targetDate = base;
-  }
-
-  if (targetDate && !isNaN(targetDate.getTime())) {
-    const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
-    const weekday = weekdays[targetDate.getDay()];
-    const m = targetDate.getMonth() + 1;
-    const d = targetDate.getDate();
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+  const direct = parseLocalDateParts(dayDate);
+  if (direct) {
     return {
-      weekday,
-      dateLabel: `${m}/${d}`,
+      weekday: weekdays[direct.weekday],
+      dateLabel: `${direct.month}/${direct.day}`,
+    };
+  }
+  const base = parseLocalDateParts(tripStartDate);
+  if (base) {
+    const dt = new Date(base.year, base.month - 1, base.day + (dayNumber - 1), 12, 0, 0);
+    return {
+      weekday: weekdays[dt.getDay()],
+      dateLabel: `${dt.getMonth() + 1}/${dt.getDate()}`,
     };
   }
 
@@ -115,6 +117,8 @@ export function TripsView({
   const [editTripSummary, setEditTripSummary] = useState('');
   const [confirmDeleteTripId, setConfirmDeleteTripId] = useState<string | null>(null);
   const [confirmDeleteItemId, setConfirmDeleteItemId] = useState<string | null>(null);
+  const [checkingInItemId, setCheckingInItemId] = useState<string | null>(null);
+  const [quickCheckInError, setQuickCheckInError] = useState<string | null>(null);
 
   const activeTrip = trips.find((t) => t.id === selectedTripId) ?? null;
   const activeDay =
@@ -184,42 +188,74 @@ export function TripsView({
   }
 
   async function handleQuickCheckInStop(item: TripItem) {
-    let coords: Coordinates | null = item.coordinates;
-    let countryCode: string | undefined;
-    let countryName: string | undefined;
-    let cityName: string | undefined;
+    if (checkingInItemId === item.id) return;
+    setCheckingInItemId(item.id);
+    setQuickCheckInError(null);
+    try {
+      let coords: Coordinates | null = item.coordinates;
+      let countryCode: string | undefined;
+      let countryName: string | undefined;
+      let cityName: string | undefined;
 
-    if (!coords) {
-      try {
-        const found = await api.searchPlaces(item.title);
-        if (found.length > 0) {
-          coords = found[0].coordinates;
-          countryCode = found[0].countryCode;
-          countryName = found[0].countryName;
-          cityName = found[0].cityName;
+      if (!coords) {
+        try {
+          const found = await api.searchPlaces(item.title);
+          if (found.length > 0) {
+            coords = found[0].coordinates;
+            countryCode = found[0].countryCode;
+            countryName = found[0].countryName;
+            cityName = found[0].cityName;
+          }
+        } catch {
+          // Search failed offline
         }
-      } catch {
-        // Fallback if search fails offline
       }
-    }
 
-    const finalCoords: Coordinates = coords ?? { lat: 25.0339, lng: 121.5645 };
-    const visitedAt = activeDay?.date || new Date().toISOString().slice(0, 10);
-    await api.checkInTripItem(item.id, {
-      title: item.title,
-      coordinates: finalCoords,
-      countryCode,
-      countryName,
-      cityName,
-      visitedAt,
-      note: item.note ?? '',
-    });
-    onRefresh();
+      if (!coords) {
+        // Inherit nearest geocoded stop in this trip if available instead of silently dropping at Taipei 101
+        const siblingWithCoords = activeTrip?.days
+          .flatMap((d) => d.items)
+          .find((it) => it.coordinates !== null);
+        if (siblingWithCoords?.coordinates) {
+          coords = siblingWithCoords.coordinates;
+        } else {
+          setQuickCheckInError(`找不到「${item.title}」的座標，請點上方「新增即時踩點」手動搜尋地點打卡`);
+          return;
+        }
+      }
+
+      const visitedAt = activeDay?.date || formatLocalDate();
+      await api.checkInTripItem(item.id, {
+        title: item.title,
+        coordinates: coords,
+        countryCode,
+        countryName,
+        cityName,
+        visitedAt,
+        note: item.note ?? '',
+      });
+      onRefresh();
+    } finally {
+      setCheckingInItemId(null);
+    }
   }
 
   async function handleAddDay() {
     if (!activeTrip) return;
-    const day = await api.addTripDay(activeTrip.id, {});
+    let nextDate: string | null = null;
+    const baseParts = parseLocalDateParts(activeTrip.startDate);
+    if (baseParts) {
+      const dt = new Date(
+        baseParts.year,
+        baseParts.month - 1,
+        baseParts.day + activeTrip.days.length,
+        12,
+        0,
+        0
+      );
+      nextDate = formatLocalDate(dt);
+    }
+    const day = await api.addTripDay(activeTrip.id, { date: nextDate });
     setSelectedDayId(day.id);
     onRefresh();
   }
@@ -236,11 +272,15 @@ export function TripsView({
     }
   }
 
-  async function handleDeleteTripItem(item: TripItem) {
+  async function handleDeleteTripItem(item: TripItem, keepFootprint = false) {
     if (onDeleteTripItem) {
-      await onDeleteTripItem(item.id, item.footprintId);
+      await onDeleteTripItem(item.id, item.footprintId, keepFootprint);
     } else {
-      await api.deleteTripItem(item.id);
+      if (keepFootprint) {
+        await api.deleteTripItem(item.id, { keepFootprint: true });
+      } else {
+        await api.deleteTripItem(item.id);
+      }
       onRefresh();
     }
   }
@@ -640,6 +680,22 @@ export function TripsView({
                   </span>
                 </div>
 
+                {quickCheckInError && (
+                  <div
+                    role="status"
+                    className="mb-3 px-3 py-2 rounded-xl bg-danger/10 border border-danger/25 text-xs text-danger flex items-center justify-between gap-2"
+                  >
+                    <span>{quickCheckInError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setQuickCheckInError(null)}
+                      className="text-danger/70 hover:text-danger font-bold cursor-pointer shrink-0"
+                    >
+                      ×
+                    </button>
+                  </div>
+                )}
+
                 {activeDay.items.length === 0 ? (
                   <div className="bg-surface-2/60 border border-line rounded-2xl p-6 text-center text-xs text-ink-soft leading-relaxed">
                     這一天還沒有排定行程。可在下方「✎ 新增預定站點」快速加入，或直接點擊右上角「＋新增即時踩點」。
@@ -738,26 +794,54 @@ export function TripsView({
                             ) : (
                               <button
                                 type="button"
+                                disabled={checkingInItemId === item.id}
                                 onClick={() => handleQuickCheckInStop(item)}
-                                className="btn-cta-gradient px-3 py-1.5 text-xs rounded-full font-semibold"
+                                className="btn-cta-gradient px-3 py-1.5 text-xs rounded-full font-semibold disabled:opacity-60"
                               >
-                                打卡踩點
+                                {checkingInItemId === item.id ? '定位中…' : '打卡踩點'}
                               </button>
                             )}
 
                             {confirmDeleteItemId === item.id ? (
-                              <div className="inline-flex items-center gap-1 bg-danger/10 border border-danger/30 rounded-full px-1.5 py-0.5">
-                                <button
-                                  type="button"
-                                  aria-label={`確認刪除 ${item.title}`}
-                                  onClick={() => {
-                                    setConfirmDeleteItemId(null);
-                                    handleDeleteTripItem(item);
-                                  }}
-                                  className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white cursor-pointer"
-                                >
-                                  確認刪除
-                                </button>
+                              <div className="inline-flex items-center flex-wrap gap-1 bg-danger/10 border border-danger/30 rounded-full px-1.5 py-0.5">
+                                {item.footprintId ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      aria-label={`僅移出行程 ${item.title}`}
+                                      onClick={() => {
+                                        setConfirmDeleteItemId(null);
+                                        handleDeleteTripItem(item, true);
+                                      }}
+                                      className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-accent text-white cursor-pointer"
+                                    >
+                                      僅移出行程
+                                    </button>
+                                    <button
+                                      type="button"
+                                      aria-label={`確認刪除 ${item.title}`}
+                                      onClick={() => {
+                                        setConfirmDeleteItemId(null);
+                                        handleDeleteTripItem(item, false);
+                                      }}
+                                      className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white cursor-pointer"
+                                    >
+                                      連同拍立得刪
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    aria-label={`確認刪除 ${item.title}`}
+                                    onClick={() => {
+                                      setConfirmDeleteItemId(null);
+                                      handleDeleteTripItem(item, false);
+                                    }}
+                                    className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-danger text-white cursor-pointer"
+                                  >
+                                    確認刪除
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => setConfirmDeleteItemId(null)}

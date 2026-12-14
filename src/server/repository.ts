@@ -438,18 +438,25 @@ export class TravelRepository {
     return Number(res.changes) > 0;
   }
 
-  deleteTripItem(itemId: string): boolean {
+  deleteTripItem(itemId: string, options?: { keepFootprint?: boolean }): boolean {
     const row = this.db
       .prepare('SELECT trip_id, footprint_id FROM trip_items WHERE id = ?')
       .get(itemId) as { trip_id: string; footprint_id: string | null } | undefined;
     if (!row) return false;
 
+    const now = new Date().toISOString();
     const res = this.db.prepare('DELETE FROM trip_items WHERE id = ?').run(itemId);
     if (row.footprint_id) {
-      this.db
-        .prepare('UPDATE wishes SET fulfilled_footprint_id = NULL, updated_at = ? WHERE fulfilled_footprint_id = ?')
-        .run(new Date().toISOString(), row.footprint_id);
-      this.db.prepare('DELETE FROM footprints WHERE id = ?').run(row.footprint_id);
+      if (options?.keepFootprint) {
+        this.db
+          .prepare('UPDATE footprints SET trip_id = NULL, trip_day_id = NULL, updated_at = ? WHERE id = ?')
+          .run(now, row.footprint_id);
+      } else {
+        this.db
+          .prepare('UPDATE wishes SET fulfilled_footprint_id = NULL, updated_at = ? WHERE fulfilled_footprint_id = ?')
+          .run(now, row.footprint_id);
+        this.db.prepare('DELETE FROM footprints WHERE id = ?').run(row.footprint_id);
+      }
     }
     this.touchTrip(row.trip_id);
     return Number(res.changes) > 0;
@@ -670,6 +677,20 @@ export class TravelRepository {
         updatedAt,
         id
       );
+
+    if (patch.startDate !== undefined && patch.startDate !== existing.startDate) {
+      const nextStartDate = patch.startDate;
+      const updateDayStmt = this.db.prepare('UPDATE trip_days SET date = ? WHERE id = ?');
+      for (const day of existing.days) {
+        let nextDayDate: string | null = null;
+        if (nextStartDate && /^\d{4}-\d{2}-\d{2}$/.test(nextStartDate)) {
+          const dt = new Date(`${nextStartDate}T00:00:00Z`);
+          dt.setUTCDate(dt.getUTCDate() + (day.dayNumber - 1));
+          nextDayDate = dt.toISOString().slice(0, 10);
+        }
+        updateDayStmt.run(nextDayDate, day.id);
+      }
+    }
 
     if (patch.companionIds !== undefined) {
       this.db.prepare('DELETE FROM trip_companions WHERE trip_id = ?').run(id);

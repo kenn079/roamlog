@@ -128,8 +128,9 @@ export class EnrichmentService {
   private weatherCache = new Map<string, WeatherInfo | null>();
   private geoCache = new Map<string, ReverseGeoResult | null>();
   private searchCache = new Map<string, PlaceSearchResult[]>();
-  private boundaryCache = new Map<string, CityBoundaryGeometry>();
+  private boundaryCache = new Map<string, CityBoundaryGeometry | null>();
   private lastNominatimAt = 0;
+  private nominatimQueue: Promise<void> = Promise.resolve();
 
   constructor(fetchFn: typeof fetch = globalThis.fetch) {
     this.fetchFn = fetchFn;
@@ -137,11 +138,15 @@ export class EnrichmentService {
 
   private async politeNominatimFetch(url: string): Promise<Response | null> {
     if (this.fetchFn === globalThis.fetch) {
-      const elapsed = Date.now() - this.lastNominatimAt;
-      if (elapsed < 1050) {
-        await new Promise((r) => setTimeout(r, 1050 - elapsed));
-      }
-      this.lastNominatimAt = Date.now();
+      const slot = this.nominatimQueue.then(async () => {
+        const waitMs = Math.max(0, 1050 - (Date.now() - this.lastNominatimAt));
+        if (waitMs > 0) {
+          await new Promise((r) => setTimeout(r, waitMs));
+        }
+        this.lastNominatimAt = Date.now();
+      });
+      this.nominatimQueue = slot.catch(() => {});
+      await slot;
     }
     try {
       const res = await this.fetchFn(url, {
@@ -170,11 +175,14 @@ export class EnrichmentService {
     const threshold = 0.004;
     let bestGeom: CityBoundaryGeometry | null = null;
     let bestLabel: string | undefined;
+    let hadTransportError = false;
 
     // 1. Reverse geocode at zoom=8 (city/prefecture level: 臺北市, 東京都, 京都府, 巴黎)
     const rev8Url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=8&polygon_geojson=1&polygon_threshold=${threshold}&accept-language=zh-TW,zh,en`;
     const rev8Res = await this.politeNominatimFetch(rev8Url);
-    if (rev8Res) {
+    if (!rev8Res) {
+      hadTransportError = true;
+    } else {
       try {
         const d8 = (await rev8Res.json()) as {
           addresstype?: string;
@@ -190,14 +198,16 @@ export class EnrichmentService {
           }
         }
       } catch {
-        // ignore parse error
+        hadTransportError = true;
       }
     }
 
     // 2. If zoom=8 returned a small town/county/village (e.g., rural CN/PH), step up to zoom=6 (prefecture city / province)
     const rev6Url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${coords.lat}&lon=${coords.lng}&zoom=6&polygon_geojson=1&polygon_threshold=${threshold}&accept-language=zh-TW,zh,en`;
     const rev6Res = await this.politeNominatimFetch(rev6Url);
-    if (rev6Res) {
+    if (!rev6Res) {
+      hadTransportError = true;
+    } else {
       try {
         const d6 = (await rev6Res.json()) as {
           display_name?: string;
@@ -210,7 +220,7 @@ export class EnrichmentService {
           return { geometry: bestGeom, label: bestLabel };
         }
       } catch {
-        // ignore parse error
+        hadTransportError = true;
       }
     }
 
@@ -227,7 +237,9 @@ export class EnrichmentService {
         : '';
       const searchUrl = `https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&polygon_threshold=${threshold}&limit=4&accept-language=zh-TW,zh,en${ccParam}&q=${encodeURIComponent(q)}`;
       const sRes = await this.politeNominatimFetch(searchUrl);
-      if (sRes) {
+      if (!sRes) {
+        hadTransportError = true;
+      } else {
         try {
           const items = (await sRes.json()) as Array<{
             display_name?: string;
@@ -240,11 +252,14 @@ export class EnrichmentService {
             return { geometry: pruned, label: hit.display_name };
           }
         } catch {
-          // ignore
+          hadTransportError = true;
         }
       }
     }
 
+    if (!hadTransportError) {
+      this.boundaryCache.set(cacheKey, null);
+    }
     return { geometry: null };
   }
 

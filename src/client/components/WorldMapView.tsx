@@ -348,6 +348,8 @@ export function WorldMapView({
   onSelectFootprintClusterRef.current = onSelectFootprintCluster;
   const onMapClickRef = useRef(onMapClick);
   onMapClickRef.current = onMapClick;
+  const onSelectWishRef = useRef(onSelectWish);
+  onSelectWishRef.current = onSelectWish;
   const onReplayActiveChangeRef = useRef(onReplayActiveChange);
   onReplayActiveChangeRef.current = onReplayActiveChange;
 
@@ -362,6 +364,8 @@ export function WorldMapView({
   // Journey Replay State
   const replayStops = useMemo(() => sortFootprintsChronologically(footprints), [footprints]);
   const [replayActive, setReplayActive] = useState(false);
+  const replayActiveRef = useRef(replayActive);
+  replayActiveRef.current = replayActive;
   const [replayIndex, setReplayIndex] = useState(0);
   const [replayArrivedIndex, setReplayArrivedIndex] = useState(0);
   const [replayPlaying, setReplayPlaying] = useState(false);
@@ -832,6 +836,7 @@ export function WorldMapView({
       });
 
       map.on('click', (e) => {
+        if (replayActiveRef.current) return;
         const target = e.originalEvent?.target as HTMLElement | null;
         if (target?.closest?.('.maplibregl-marker')) {
           return;
@@ -1102,11 +1107,28 @@ export function WorldMapView({
         ...activeFootprints.map((fp) => fp.countryCode?.trim().toUpperCase()).filter(Boolean),
       ])
     );
-    const filterExpr: any = [
-      'in',
-      'iso_a2',
-      ...(activeCountryCodes.length ? activeCountryCodes : ['__NONE__']),
-    ];
+    const neFallbackNames: string[] = [];
+    if (activeCountryCodes.includes('FR')) neFallbackNames.push('France');
+    if (activeCountryCodes.includes('NO')) neFallbackNames.push('Norway');
+    if (activeCountryCodes.includes('SO')) neFallbackNames.push('Somaliland');
+    if (activeCountryCodes.includes('XK')) neFallbackNames.push('Kosovo');
+
+    const codeTargets = activeCountryCodes.length ? activeCountryCodes : ['__NONE__'];
+    const filterExpr: any =
+      neFallbackNames.length > 0
+        ? [
+            'any',
+            ['in', 'iso_a2', ...codeTargets],
+            ['in', 'iso_a2_eh', ...codeTargets],
+            ['in', 'wb_a2', ...codeTargets],
+            ['in', 'name', ...neFallbackNames],
+          ]
+        : [
+            'any',
+            ['in', 'iso_a2', ...codeTargets],
+            ['in', 'iso_a2_eh', ...codeTargets],
+            ['in', 'wb_a2', ...codeTargets],
+          ];
     try {
       if (map.getLayer('visited-countries-fill')) {
         map.setFilter('visited-countries-fill', filterExpr);
@@ -1176,7 +1198,7 @@ export function WorldMapView({
     }
   }, [fogEnabled, mapReady]);
 
-  // Update trails, flight arcs, and fog mask data sources
+  // Update user trails source independently so footprint edits/filters never re-upload 200k trail vertices
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
@@ -1185,7 +1207,16 @@ export function WorldMapView({
       if (trailsSrc?.setData) {
         trailsSrc.setData(generateTrailsGeoJSON(trails) as any);
       }
+    } catch {
+      // Ignore update errors before style ready
+    }
+  }, [trails, mapReady]);
 
+  // Update flight arcs and fog mask data sources
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    try {
       const arcsSrc = map.getSource('flight-arcs') as maplibregl.GeoJSONSource | undefined;
       if (arcsSrc?.setData) {
         const arcs = extractFlightArcsFromFootprints(activeFootprints);
@@ -1416,7 +1447,7 @@ export function WorldMapView({
     };
   }, [activeFootprints, onSelectFootprint, onSelectFootprintCluster]);
 
-  // Update Wish markers
+  // Update Wish markers (uses stable onSelectWishRef so parent re-renders don't thrash DOM markers)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -1424,17 +1455,17 @@ export function WorldMapView({
     wishMarkersRef.current.forEach((m) => m.remove());
     wishMarkersRef.current = [];
 
-    if (wishes && onSelectWish) {
+    if (wishes && onSelectWishRef.current) {
       wishes.forEach((w) => {
         if (w.fulfilledFootprintId) return;
-        const el = createWishMarkerElement(w, onSelectWish);
+        const el = createWishMarkerElement(w, (wish) => onSelectWishRef.current?.(wish));
         const marker = new maplibregl.Marker({ element: el })
           .setLngLat([w.coordinates.lng, w.coordinates.lat])
           .addTo(map);
         wishMarkersRef.current.push(marker);
       });
     }
-  }, [wishes, onSelectWish]);
+  }, [wishes]);
 
   // Project lat/lng to percentage for the non-WebGL interactive fallback map
   function projectToPercent(coords: Coordinates): { x: number; y: number } {
@@ -1714,7 +1745,7 @@ export function WorldMapView({
         {replayActive && replayStops.length > 0 && (
           <JourneyReplayOverlay
             stops={replayStops}
-            currentIndex={replayIndex}
+            currentIndex={replayArrivedIndex}
             isPlaying={replayPlaying}
             isFinished={replayFinished}
             speed={replaySpeed}

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Map as MapIcon,
   Tent,
@@ -121,9 +121,11 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     let cancelled = false;
-    loadTrails().then((t) => {
-      if (!cancelled) setTrails(t);
-    });
+    loadTrails()
+      .then((t) => {
+        if (!cancelled) setTrails(t);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -259,7 +261,14 @@ export function App(): React.ReactElement {
     loadAll(filter);
   }, [filter.year, filter.countryCode, filter.companionId, filter.tripId]);
 
-  // Firebase Cloud Sync Runner
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+
+  const syncInFlightRef = useRef(false);
+  const syncQueuedUidRef = useRef<string | null>(null);
+  const lastLocalUploadAtRef = useRef(0);
+
+  // Firebase Cloud Sync Runner (serialized single-flight mutex prevents concurrent wipe-and-replace races)
   const runSync = useCallback(
     async (uidOverride?: string) => {
       const uid = uidOverride || firebaseUser?.uid;
@@ -267,6 +276,11 @@ export function App(): React.ReactElement {
         setSyncStatus('idle');
         return;
       }
+      if (syncInFlightRef.current) {
+        syncQueuedUidRef.current = uid;
+        return;
+      }
+      syncInFlightRef.current = true;
       setSyncStatus('syncing');
       setSyncErrorMessage(null);
 
@@ -319,17 +333,24 @@ export function App(): React.ReactElement {
           }
           const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
           setTrails(updatedTrails);
-          await loadAll(filter);
+          await loadAll(filterRef.current);
         } else if (storedTrails.some((t) => deletedSet.has(t.id))) {
           const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
           setTrails(updatedTrails);
         }
 
-        if (remoteChanged || remote.footprints.length === 0) {
-          await uploadToFirebase(uid, merged);
+        const shouldUpload =
+          remoteChanged ||
+          (remote.footprints.length === 0 && (merged.footprints.length > 0 || (merged.wishes?.length || 0) > 0 || merged.trips.length > 0));
+        if (shouldUpload) {
+          lastLocalUploadAtRef.current = Date.now();
+          await uploadToFirebase(uid, merged, remote);
+          lastLocalUploadAtRef.current = Date.now();
         }
 
-        await saveRemoteDeletedIds(uid, allDeleted);
+        if (allDeleted.length > remoteDeleted.length) {
+          await saveRemoteDeletedIds(uid, allDeleted);
+        }
 
         const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
         setLastSyncTime(nowStr);
@@ -342,9 +363,16 @@ export function App(): React.ReactElement {
       } catch (err: any) {
         setSyncStatus('error');
         setSyncErrorMessage(err.message || '雲端同步失敗');
+      } finally {
+        syncInFlightRef.current = false;
+        const queuedUid = syncQueuedUidRef.current;
+        syncQueuedUidRef.current = null;
+        if (queuedUid) {
+          void runSync(queuedUid);
+        }
       }
     },
-    [firebaseUser, filter]
+    [firebaseUser?.uid]
   );
 
   // Check redirect result on load (for mobile logins)
@@ -370,42 +398,22 @@ export function App(): React.ReactElement {
     return () => unsubscribe();
   }, []);
 
-  // Listen to real-time changes across devices
+  // Listen to real-time changes across devices (debounced & routed through runSync mutex)
   useEffect(() => {
     if (!firebaseUser) return;
-    const unsubscribe = subscribeToFirebaseChanges(firebaseUser.uid, async () => {
-      try {
-        const localDeleted = getLocalDeletedIds();
-        const remoteDeleted = await fetchRemoteDeletedIds(firebaseUser.uid);
-        const allDeleted = Array.from(new Set([...localDeleted, ...remoteDeleted]));
-        const deletedSet = new Set(allDeleted);
-
-        const remote = await fetchRemoteFirebaseData(firebaseUser.uid);
-        const localPayload = await api.exportBackup();
-        const storedTrails = await loadTrails();
-        if (storedTrails.length > 0) {
-          localPayload.trails = exportSyncableTrailsSummary(storedTrails, 450000);
-        }
-        localPayload.polaroidPreferences = exportPolaroidPreferences();
-        const { merged, localChanged } = mergeBackupStores(localPayload, remote, deletedSet);
-        if (localChanged) {
-          await api.importBackup(merged);
-          if (merged.polaroidPreferences) {
-            applyPolaroidPreferences(merged.polaroidPreferences);
-          }
-          const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
-          setTrails(updatedTrails);
-          await loadAll(filter);
-        } else if (storedTrails.some((t) => deletedSet.has(t.id))) {
-          const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
-          setTrails(updatedTrails);
-        }
-        const nowStr = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        setLastSyncTime(nowStr);
-        setSyncStatus('synced');
-      } catch {
-        // ignore background sync errors
+    let snapshotDebounceTimer: number | null = null;
+    const unsubscribe = subscribeToFirebaseChanges(firebaseUser.uid, () => {
+      // Skip immediate echo triggered by our own batch upload
+      if (Date.now() - lastLocalUploadAtRef.current < 2500) {
+        return;
       }
+      if (snapshotDebounceTimer !== null) {
+        window.clearTimeout(snapshotDebounceTimer);
+      }
+      snapshotDebounceTimer = window.setTimeout(() => {
+        snapshotDebounceTimer = null;
+        void runSync(firebaseUser.uid);
+      }, 600);
     });
 
     const onOnline = () => {
@@ -428,11 +436,14 @@ export function App(): React.ReactElement {
       unsubscribe();
       window.removeEventListener('online', onOnline);
       unsubLocalPolaroid();
+      if (snapshotDebounceTimer !== null) {
+        window.clearTimeout(snapshotDebounceTimer);
+      }
       if (polaroidSyncTimer !== null) {
         window.clearTimeout(polaroidSyncTimer);
       }
     };
-  }, [firebaseUser?.uid]);
+  }, [firebaseUser?.uid, runSync]);
 
   async function handleGoogleLogin() {
     try {
@@ -594,15 +605,19 @@ export function App(): React.ReactElement {
     }
   }
 
-  async function handleDeleteTripItem(itemId: string, linkedFootprintId?: string | null) {
+  async function handleDeleteTripItem(
+    itemId: string,
+    linkedFootprintId?: string | null,
+    keepFootprint: boolean = false
+  ) {
     recordLocalDeletedId(itemId);
-    if (linkedFootprintId) {
+    if (linkedFootprintId && !keepFootprint) {
       recordLocalDeletedId(linkedFootprintId);
     }
-    await api.deleteTripItem(itemId);
+    await api.deleteTripItem(itemId, { keepFootprint });
     await loadAll(filter);
     if (firebaseUser) {
-      if (linkedFootprintId) {
+      if (linkedFootprintId && !keepFootprint) {
         await deleteFromFirebase(firebaseUser.uid, 'footprints', linkedFootprintId);
       }
       await saveRemoteDeletedIds(firebaseUser.uid, getLocalDeletedIds());
@@ -624,6 +639,7 @@ export function App(): React.ReactElement {
     if (storedTrails.length > 0) {
       payload.trails = storedTrails;
     }
+    payload.polaroidPreferences = exportPolaroidPreferences();
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -640,16 +656,54 @@ export function App(): React.ReactElement {
     try {
       const text = await file.text();
       const payload = JSON.parse(text) as BackupPayload;
+      if (
+        !payload ||
+        typeof payload !== 'object' ||
+        (!Array.isArray(payload.footprints) &&
+          !Array.isArray(payload.trips) &&
+          !Array.isArray(payload.wishes) &&
+          !Array.isArray(payload.companions))
+      ) {
+        throw new Error('備份檔案缺少有效的足跡或旅程資料');
+      }
+
+      // Remove restored IDs from tombstones so syncing doesn't immediately re-delete recovered data
+      const restoredIds = new Set<string>([
+        ...(payload.footprints || []).map((f) => f.id),
+        ...(payload.footprints || []).flatMap((f) => (f.photos || []).map((p) => p.id)),
+        ...(payload.trips || []).map((t) => t.id),
+        ...(payload.trips || []).flatMap((t) =>
+          (t.days || []).flatMap((d) => [d.id, ...(d.items || []).map((it) => it.id)])
+        ),
+        ...(payload.wishes || []).map((w) => w.id),
+        ...(payload.companions || []).map((c) => c.id),
+        ...(payload.trails || []).map((tr) => tr.id),
+      ]);
+      const prunedDeleted = getLocalDeletedIds().filter((id) => !restoredIds.has(id));
+      try {
+        localStorage.setItem('roamlog_deleted_ids', JSON.stringify(prunedDeleted));
+      } catch {
+        // ignore
+      }
+
       await api.importBackup(payload);
+      if (payload.polaroidPreferences) {
+        applyPolaroidPreferences(payload.polaroidPreferences);
+      }
       if (payload.trails && payload.trails.length > 0) {
         await saveTrails(payload.trails);
         const updatedTrails = await loadTrails();
         setTrails(updatedTrails);
       }
       await loadAll(filter);
-      if (firebaseUser) runSync();
+      if (firebaseUser) {
+        await saveRemoteDeletedIds(firebaseUser.uid, prunedDeleted);
+        await runSync();
+      }
     } catch (err: any) {
+      setSyncStatus('error');
       setSyncErrorMessage(err?.message || '備份檔案格式無效，還原失敗');
+      setFirebaseSyncModalOpen(true);
     }
   }
 
@@ -1375,6 +1429,10 @@ export function App(): React.ReactElement {
           trips={trips}
           initialCoordinates={checkInCoords}
           initialTitle={fulfillingWish?.title}
+          initialCountryCode={fulfillingWish?.countryCode}
+          initialCountryName={fulfillingWish?.countryName}
+          initialCityName={fulfillingWish?.cityName}
+          initialNote={fulfillingWish?.note}
           preselectedTripDay={preselectedTripDay}
           onCreated={async (fp) => {
             if (fulfillingWish && fp) {

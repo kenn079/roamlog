@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   MapPin,
   Trash2,
@@ -30,6 +30,7 @@ export type GalleryZoomTier = 'large' | 'medium' | 'small';
 const ZOOM_TIERS: GalleryZoomTier[] = ['large', 'medium', 'small'];
 const ZOOM_STORAGE_KEY = 'roamlog_gallery_zoom';
 const FLIP_DURATION_MS = 460;
+const GALLERY_PAGE_SIZE = 60;
 
 const ZOOM_TIER_CONFIG: Record<
   GalleryZoomTier,
@@ -147,6 +148,9 @@ export function PolaroidGalleryView({
 }: PolaroidGalleryViewProps): React.ReactElement {
   const [confirmDeleteFpId, setConfirmDeleteFpId] = useState<string | null>(null);
   const [gallerySearch, setGallerySearch] = useState('');
+  const deferredSearch = useDeferredValue(gallerySearch);
+  const [visibleCount, setVisibleCount] = useState(GALLERY_PAGE_SIZE);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
   const [gallerySort, setGallerySort] = useState<'visited-desc' | 'visited-asc' | 'rating-desc'>(
     'visited-desc'
   );
@@ -226,9 +230,9 @@ export function PolaroidGalleryView({
     if (prefersReduced) return;
 
     const vh = typeof window !== 'undefined' ? window.innerHeight || 900 : 900;
-    const animatedEls: HTMLDivElement[] = [];
+    const pendingFlips: Array<{ el: HTMLDivElement; dx: number; dy: number; sx: number; sy: number }> = [];
 
-    // 1. Invert: place every card at its exact previous visual rect before paint
+    // 1a. Batch ALL DOM reads (getBoundingClientRect) BEFORE any style writes to avoid forced synchronous layout thrashing
     itemRefs.current.forEach((el, id) => {
       const prev = prevRects.get(id);
       if (!prev) return;
@@ -251,14 +255,20 @@ export function PolaroidGalleryView({
         return;
       }
 
+      pendingFlips.push({ el, dx, dy, sx, sy });
+    });
+
+    if (pendingFlips.length === 0) return;
+
+    // 1b. Batch ALL DOM writes (Invert)
+    const animatedEls: HTMLDivElement[] = [];
+    for (const { el, dx, dy, sx, sy } of pendingFlips) {
       el.style.transition = 'none';
       el.style.transformOrigin = 'top left';
       el.style.willChange = 'transform';
       el.style.transform = `translate3d(${dx}px, ${dy}px, 0) scale(${sx}, ${sy})`;
       animatedEls.push(el);
-    });
-
-    if (animatedEls.length === 0) return;
+    }
 
     setIsMorphing(true);
 
@@ -421,7 +431,7 @@ export function PolaroidGalleryView({
   }, [applyZoomIndex, footprints.length]);
 
   const displayedFootprints = useMemo(() => {
-    const q = gallerySearch.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const filtered = q
       ? footprints.filter((fp) => {
           const hay = [
@@ -449,7 +459,33 @@ export function PolaroidGalleryView({
       }
       return b.visitedAt.localeCompare(a.visitedAt);
     });
-  }, [footprints, gallerySearch, gallerySort]);
+  }, [footprints, deferredSearch, gallerySort]);
+
+  useEffect(() => {
+    setVisibleCount(GALLERY_PAGE_SIZE);
+  }, [deferredSearch, gallerySort]);
+
+  const visibleFootprints = useMemo(
+    () => displayedFootprints.slice(0, visibleCount),
+    [displayedFootprints, visibleCount]
+  );
+  const remainingCount = Math.max(0, displayedFootprints.length - visibleFootprints.length);
+
+  useEffect(() => {
+    if (remainingCount <= 0) return;
+    const sentinel = loadMoreRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((prev) => prev + GALLERY_PAGE_SIZE);
+        }
+      },
+      { rootMargin: '400px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [remainingCount]);
 
   const shouldAnimateEntrance = animateEntrance && !hasZoomInteracted;
 
@@ -706,7 +742,7 @@ export function PolaroidGalleryView({
           }
           className={`grid ${tierStyle.gridClass} pt-1`}
         >
-          {displayedFootprints.map((fp, idx) => {
+          {visibleFootprints.map((fp, idx) => {
             const deg = tiltFor(fp.id);
             const isConfirming = confirmDeleteFpId === fp.id;
             const baseDelayMs = Math.min(idx, 20) * 65;
@@ -857,6 +893,8 @@ export function PolaroidGalleryView({
                       <img
                         src={fp.photos[0].url}
                         alt={fp.title}
+                        loading="lazy"
+                        decoding="async"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -1029,6 +1067,18 @@ export function PolaroidGalleryView({
               </div>
             );
           })}
+        </div>
+      )}
+
+      {remainingCount > 0 && (
+        <div ref={loadMoreRef} className="mt-6 flex justify-center">
+          <button
+            type="button"
+            onClick={() => setVisibleCount((prev) => prev + GALLERY_PAGE_SIZE)}
+            className="btn-soft px-5 py-2 text-xs"
+          >
+            載入更多拍立得（還有 {remainingCount} 張）
+          </button>
         </div>
       )}
     </div>
