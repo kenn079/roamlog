@@ -176,7 +176,13 @@ export interface PolaroidPreferences {
   updatedAt: string;
 }
 
-export type PolaroidMarkerColor = '#262320' | '#c93b2b' | '#264b82';
+export type PolaroidMarkerColor =
+  | '#262320'
+  | '#f8fafc'
+  | '#c93b2b'
+  | '#264b82'
+  | '#e5a93c'
+  | '#2f855a';
 
 export interface PolaroidMarkerStroke {
   color: PolaroidMarkerColor | string;

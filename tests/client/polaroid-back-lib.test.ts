@@ -12,6 +12,9 @@ import {
   resolveFlipReleaseAngle,
   isBackFaceUp,
   computeSheenOpacity,
+  resolvePolaroidBackSurface,
+  MARKER_COLORS,
+  MARKER_WIDTH_PRESETS,
   MAX_POLAROID_STROKES,
 } from '../../src/client/lib/polaroidBack';
 
@@ -94,5 +97,47 @@ describe('polaroidBack utilities', () => {
     expect(isBackFaceUp(360)).toBe(false);
     expect(computeSheenOpacity(0)).toBe(0);
     expect(computeSheenOpacity(90)).toBeGreaterThan(0.7);
+  });
+
+  it('resolves back surface color matching front polaroid preset and auto-inverts default marker color (black on light, white on dark)', () => {
+    const classicLight = resolvePolaroidBackSurface('classic', 'light');
+    expect(classicLight.backgroundColor).toBe('#ffffff');
+    expect(classicLight.isDark).toBe(false);
+    expect(classicLight.defaultMarkerColor).toBe('#262320');
+
+    const classicDark = resolvePolaroidBackSurface('classic', 'dark');
+    expect(classicDark.backgroundColor).toBe('#182238');
+    expect(classicDark.isDark).toBe(true);
+    expect(classicDark.defaultMarkerColor).toBe('#f8fafc');
+
+    const xmasHatLight = resolvePolaroidBackSurface('xmas-hat', 'light');
+    expect(xmasHatLight.backgroundColor).toBe('#b64c40');
+    expect(xmasHatLight.isDark).toBe(true);
+    expect(xmasHatLight.defaultMarkerColor).toBe('#f8fafc');
+
+    // xmas-sleigh is dark in light theme and light cream in dark theme
+    const sleighLight = resolvePolaroidBackSurface('xmas-sleigh', 'light');
+    expect(sleighLight.backgroundColor).toBe('#27354b');
+    expect(sleighLight.isDark).toBe(true);
+    expect(sleighLight.defaultMarkerColor).toBe('#f8fafc');
+
+    const sleighDark = resolvePolaroidBackSurface('xmas-sleigh', 'dark');
+    expect(sleighDark.backgroundColor).toBe('#f3ede0');
+    expect(sleighDark.isDark).toBe(false);
+    expect(sleighDark.defaultMarkerColor).toBe('#262320');
+
+    const hpExpressLight = resolvePolaroidBackSurface('hp-express', 'light');
+    expect(hpExpressLight.backgroundColor).toBe('#f3e8db');
+    expect(hpExpressLight.isDark).toBe(false);
+    expect(hpExpressLight.defaultMarkerColor).toBe('#262320');
+
+    const pokeMoonLight = resolvePolaroidBackSurface('poke-moon', 'light');
+    expect(pokeMoonLight.backgroundColor).toBe('#21293c');
+    expect(pokeMoonLight.isDark).toBe(true);
+    expect(pokeMoonLight.defaultMarkerColor).toBe('#f8fafc');
+
+    expect(MARKER_COLORS).toContain('#262320');
+    expect(MARKER_COLORS).toContain('#f8fafc');
+    expect(MARKER_WIDTH_PRESETS.map((p) => p.id)).toEqual(['fine', 'medium', 'bold']);
   });
 });

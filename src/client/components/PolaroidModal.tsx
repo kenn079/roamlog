@@ -584,9 +584,6 @@ export function PolaroidModal({
               >
                 {activeStackIndex + 1} / {stackItems.length}
               </span>
-              <span className="text-[10px] text-ink-soft leading-none">
-                點選左右切換同區拍立得 · 滑動卡片翻面
-              </span>
             </div>
 
             <button
@@ -1275,6 +1272,7 @@ export function PolaroidModal({
               {!editing && (
                 <PolaroidBackFace
                   footprintId={activeFootprint.id}
+                  polaroidStyle={activePolaroidStyle}
                   visitedAt={activeFootprint.visitedAt}
                   coordinates={activeFootprint.coordinates}
                   backData={activeBackData}

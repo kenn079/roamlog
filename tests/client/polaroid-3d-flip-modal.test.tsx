@@ -377,9 +377,9 @@ describe('PolaroidModal 3D flip, blank marker canvas & 5s ambient audio', () => 
       await vi.advanceTimersByTimeAsync(50);
     });
 
-    // Card A's audio saved to fp-rec-a, but card B's badge must NOT display card A's audio!
+    // Card A's audio saved to fp-rec-a, but card B must NOT display card A's audio badge!
     expect(onUpdate).toHaveBeenCalledWith('fp-rec-a', expect.any(Object));
-    expect(screen.getByTestId('ambient-audio-badge')).toHaveTextContent('長按背面錄下 5s 環境音');
+    expect(screen.queryByTestId('ambient-audio-badge')).not.toBeInTheDocument();
   });
 
   it('completes 3D flip on off-card backdrop release without closing modal, enforces pan-y, and disables pointer-events on hidden face', () => {
@@ -472,5 +472,62 @@ describe('PolaroidModal 3D flip, blank marker canvas & 5s ambient audio', () => 
 
     // Modal MUST remain closed!
     expect(screen.queryByTestId('polaroid-3d-rotator')).not.toBeInTheDocument();
+  });
+
+  it('matches back color to dark theme classic polaroid, defaults marker ink to white, allows changing color & thickness, and omits all instructional copy', () => {
+    document.documentElement.dataset.theme = 'dark';
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      clearRect: vi.fn(),
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      quadraticCurveTo: vi.fn(),
+      stroke: vi.fn(),
+    } as any);
+
+    const onUpdate = vi.fn();
+    try {
+      render(
+        <PolaroidModal footprint={makeFp()} onClose={() => {}} onDelete={() => {}} onUpdate={onUpdate} />
+      );
+      fireEvent.click(screen.getByRole('button', { name: '翻到背面' }));
+
+      const backFace = screen.getByTestId('polaroid-back-face');
+      expect(backFace).toHaveAttribute('data-back-theme', 'dark');
+      expect(backFace).toHaveAttribute('data-back-bg', '#182238');
+
+      // Zero instructional text on the card back
+      expect(backFace.textContent).not.toContain('長按背面');
+      expect(backFace.textContent).not.toContain('雙擊播放');
+      expect(backFace.textContent).not.toContain('滑動翻回正面');
+      expect(backFace.textContent).not.toContain('長按重錄');
+
+      // Uncap marker on dark classic card -> stroke #1 defaults to white (#f8fafc) with medium width (0.014)
+      fireEvent.click(screen.getByRole('button', { name: '拔開馬克筆' }));
+      const canvas = screen.getByTestId('polaroid-marker-canvas');
+      fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 50, clientY: 60 });
+      fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 110, clientY: 80 });
+      fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 110, clientY: 80 });
+
+      // Change color to red & brush thickness to bold (0.024), draw stroke #2
+      fireEvent.click(screen.getByRole('button', { name: '復古紅馬克筆' }));
+      fireEvent.click(screen.getByRole('button', { name: '粗筆頭' }));
+      fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 120, clientY: 140 });
+      fireEvent.pointerMove(canvas, { pointerId: 2, clientX: 190, clientY: 170 });
+      fireEvent.pointerUp(canvas, { pointerId: 2, clientX: 190, clientY: 170 });
+
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+
+      const savedStrokes = onUpdate.mock.calls[0][1].extensions.polaroidBack.strokes;
+      expect(savedStrokes).toHaveLength(2);
+      expect(savedStrokes[0]).toMatchObject({ color: '#f8fafc', widthRatio: 0.014 });
+      expect(savedStrokes[1]).toMatchObject({ color: '#c93b2b', widthRatio: 0.024 });
+    } finally {
+      document.documentElement.dataset.theme = 'light';
+    }
   });
 });
