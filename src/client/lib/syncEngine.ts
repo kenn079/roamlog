@@ -129,6 +129,20 @@ export function mergeBackupStores(
   };
 }
 
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeJson(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalizeJson((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function serializeForDiff(payload: BackupPayload): string {
   return JSON.stringify({
     companions: (payload.companions || [])
@@ -157,6 +171,7 @@ function serializeForDiff(payload: BackupPayload): string {
         companionIds: (f.companions || [])
           .map((c) => (typeof c === 'string' ? c : c.id))
           .sort(),
+        extensions: canonicalizeJson(f.extensions || {}),
       }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     wishes: (payload.wishes || [])
@@ -349,6 +364,10 @@ function mergeFootprints(
               : [],
           photos: Array.from(photoMap.values()),
           weather: newer.weather ?? older.weather ?? null,
+          extensions: {
+            ...(older.extensions || {}),
+            ...(newer.extensions || {}),
+          },
         });
       } else {
         const companionIds = Array.from(
@@ -363,6 +382,16 @@ function mergeFootprints(
           return found || { id, name: id };
         });
 
+        const existingBack = (existing.extensions?.polaroidBack ?? null) as { updatedAt?: string } | null;
+        const remoteBack = (f.extensions?.polaroidBack ?? null) as { updatedAt?: string } | null;
+        const mergedExtensions: Record<string, unknown> = {
+          ...(f.extensions || {}),
+          ...(existing.extensions || {}),
+        };
+        if (remoteBack && (!existingBack || (remoteBack.updatedAt || '') > (existingBack.updatedAt || ''))) {
+          mergedExtensions.polaroidBack = remoteBack;
+        }
+
         map.set(f.id, {
           ...existing,
           ...f,
@@ -372,6 +401,7 @@ function mergeFootprints(
           note: f.note || existing.note,
           rating: existing.rating ?? f.rating ?? null,
           weather: existing.weather ?? f.weather ?? null,
+          extensions: mergedExtensions,
         });
       }
     }

@@ -361,6 +361,7 @@ export const api = {
               : prev.companions,
           tripId: nextTripId ?? null,
           tripDayId: nextTripDayId ?? null,
+          extensions: patch.extensions !== undefined ? patch.extensions : prev.extensions,
           updatedAt: now,
         };
         store.footprints[idx] = updated;

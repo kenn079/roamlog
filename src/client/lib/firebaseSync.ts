@@ -288,41 +288,75 @@ function estimateDocBytes(obj: unknown): number {
  * Ensures a Footprint document stays safely below Firestore's 1 MiB per-document limit
  * by progressively re-compressing inline base64 photos only when the document exceeds 850 KB.
  */
+function stripOversizedAmbientAudio(fp: Footprint): Footprint {
+  const rawBack = fp.extensions?.polaroidBack;
+  if (!rawBack || typeof rawBack !== 'object') return fp;
+  const backObj = rawBack as Record<string, unknown>;
+  if (!backObj.ambientAudio) return fp;
+  return {
+    ...fp,
+    extensions: {
+      ...fp.extensions,
+      polaroidBack: {
+        ...backObj,
+        ambientAudio: null,
+      },
+    },
+  };
+}
+
 export async function fitFootprintForFirestore(fp: Footprint): Promise<Footprint> {
-  if (!fp.photos?.length || estimateDocBytes(fp) <= FIRESTORE_SAFE_DOC_BYTES) {
+  if (estimateDocBytes(fp) <= FIRESTORE_SAFE_DOC_BYTES) {
     return fp;
   }
 
-  const tiers: Array<{ maxDim: number; quality: number }> = [
-    { maxDim: 1024, quality: 0.72 },
-    { maxDim: 800, quality: 0.62 },
-    { maxDim: 640, quality: 0.52 },
-    { maxDim: 480, quality: 0.45 },
-    { maxDim: 360, quality: 0.4 },
-  ];
-
   let current: Footprint = fp;
-  for (const tier of tiers) {
-    const nextPhotos = await Promise.all(
-      current.photos.map(async (p) => {
-        if (!p.url?.startsWith('data:image/')) return p;
-        try {
-          const shrunk = await compressImage(p.url, {
-            maxWidth: tier.maxDim,
-            maxHeight: tier.maxDim,
-            quality: tier.quality,
-            mimeType: 'image/jpeg',
-          });
-          return shrunk && shrunk.length < p.url.length ? { ...p, url: shrunk } : p;
-        } catch {
-          return p;
-        }
-      })
-    );
-    current = { ...current, photos: nextPhotos };
-    if (estimateDocBytes(current) <= FIRESTORE_SAFE_DOC_BYTES) {
-      return current;
+
+  if (current.photos?.length) {
+    const tiers: Array<{ maxDim: number; quality: number }> = [
+      { maxDim: 1024, quality: 0.72 },
+      { maxDim: 800, quality: 0.62 },
+      { maxDim: 640, quality: 0.52 },
+      { maxDim: 480, quality: 0.45 },
+      { maxDim: 360, quality: 0.4 },
+    ];
+
+    for (const tier of tiers) {
+      const nextPhotos = await Promise.all(
+        current.photos.map(async (p) => {
+          if (!p.url?.startsWith('data:image/')) return p;
+          try {
+            const shrunk = await compressImage(p.url, {
+              maxWidth: tier.maxDim,
+              maxHeight: tier.maxDim,
+              quality: tier.quality,
+              mimeType: 'image/jpeg',
+            });
+            return shrunk && shrunk.length < p.url.length ? { ...p, url: shrunk } : p;
+          } catch {
+            return p;
+          }
+        })
+      );
+      current = { ...current, photos: nextPhotos };
+      if (estimateDocBytes(current) <= FIRESTORE_SAFE_DOC_BYTES) {
+        return current;
+      }
     }
+  }
+
+  if (estimateDocBytes(current) > FIRESTORE_SAFE_DOC_BYTES) {
+    const withoutAudio = stripOversizedAmbientAudio(current);
+    if (withoutAudio !== current) {
+      current = withoutAudio;
+      if (estimateDocBytes(current) <= FIRESTORE_SAFE_DOC_BYTES) {
+        return current;
+      }
+    }
+  }
+
+  if (!current.photos?.length) {
+    return current;
   }
 
   // Last-resort guard: keep as many photos as fit under the 850 KB cap rather than failing the whole sync batch
