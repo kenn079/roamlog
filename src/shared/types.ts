@@ -176,6 +176,27 @@ export interface PolaroidPreferences {
   updatedAt: string;
 }
 
+export type PolaroidMarkerColor = '#262320' | '#c93b2b' | '#264b82';
+
+export interface PolaroidMarkerStroke {
+  color: PolaroidMarkerColor | string;
+  widthRatio: number;
+  path: string; // e.g. "M0.1250,0.3400 L0.1320,0.3450" — no nested arrays
+}
+
+export interface PolaroidAmbientAudio {
+  dataUrl: string;
+  mimeType: string;
+  durationSec: number;
+  recordedAt: string;
+}
+
+export interface PolaroidBackExtension {
+  strokes: PolaroidMarkerStroke[];
+  ambientAudio: PolaroidAmbientAudio | null;
+  updatedAt: string;
+}
+
 export interface BackupPayload {
   version: number;
   exportedAt: string;
