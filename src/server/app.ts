@@ -26,7 +26,7 @@ export function createApp(
         ) {
           cb(null, true);
         } else {
-          cb(new Error('CORS origin not allowed'));
+          cb(null, false);
         }
       },
     })

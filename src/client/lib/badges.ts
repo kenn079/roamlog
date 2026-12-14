@@ -368,15 +368,15 @@ export function evaluateBadges(
         polarClose = true;
       }
 
-      // Coordinate based offshore islands (Taiwan)
-      if (lat >= 23.1 && lat <= 23.8 && lng >= 119.3 && lng <= 119.7) visitedIslands.add('澎湖');
-      if (lat >= 24.3 && lat <= 24.6 && lng >= 118.2 && lng <= 118.5) visitedIslands.add('金門');
-      if (lat >= 25.9 && lat <= 26.3 && lng >= 119.8 && lng <= 120.6) visitedIslands.add('馬祖');
-      if (lat >= 22.6 && lat <= 22.8 && lng >= 121.4 && lng <= 121.6) visitedIslands.add('綠島');
-      if (lat >= 21.9 && lat <= 22.2 && lng >= 121.4 && lng <= 121.7) visitedIslands.add('蘭嶼');
-      if (lat >= 22.3 && lat <= 22.4 && lng >= 120.3 && lng <= 120.4) visitedIslands.add('小琉球');
-      if (lat >= 26.0 && lat <= 27.0 && lng >= 127.5 && lng <= 128.5) visitedIslands.add('沖繩');
-      if (lat >= 33.1 && lat <= 33.6 && lng >= 126.1 && lng <= 126.9) visitedIslands.add('濟州');
+      // Coordinate based offshore islands (use canonical group IDs matching ISLAND_KEYWORD_GROUPS)
+      if (lat >= 23.1 && lat <= 23.8 && lng >= 119.3 && lng <= 119.7) visitedIslands.add('penghu');
+      if (lat >= 24.3 && lat <= 24.6 && lng >= 118.2 && lng <= 118.5) visitedIslands.add('kinmen');
+      if (lat >= 25.9 && lat <= 26.3 && lng >= 119.8 && lng <= 120.6) visitedIslands.add('matsu');
+      if (lat >= 22.6 && lat <= 22.8 && lng >= 121.4 && lng <= 121.6) visitedIslands.add('green-island');
+      if (lat >= 21.9 && lat <= 22.2 && lng >= 121.4 && lng <= 121.7) visitedIslands.add('lanyu');
+      if (lat >= 22.3 && lat <= 22.4 && lng >= 120.3 && lng <= 120.4) visitedIslands.add('xiaoliuqiu');
+      if (lat >= 26.0 && lat <= 27.0 && lng >= 127.5 && lng <= 128.5) visitedIslands.add('okinawa');
+      if (lat >= 33.1 && lat <= 33.6 && lng >= 126.1 && lng <= 126.9) visitedIslands.add('jeju');
     }
   }
 

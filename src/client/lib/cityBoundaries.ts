@@ -62,24 +62,33 @@ const negativeCache = new Map<string, number>();
 const inFlight = new Map<string, Promise<CityBoundaryGeometry | null>>();
 let storageLoaded = false;
 let idbHydrationPromise: Promise<void> | null = null;
-let boundaryDbPromise: Promise<IDBDatabase> | null = null;
+let boundaryDbPromise: Promise<IDBDatabase | null> | null = null;
 
-function openBoundaryIdb(): Promise<IDBDatabase> | null {
+function openBoundaryIdb(): Promise<IDBDatabase | null> | null {
   if (typeof indexedDB === 'undefined') return null;
   if (boundaryDbPromise) return boundaryDbPromise;
-  boundaryDbPromise = new Promise<IDBDatabase>((resolve, reject) => {
-    const req = indexedDB.open(IDB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(IDB_STORE)) {
-        db.createObjectStore(IDB_STORE);
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => {
+  boundaryDbPromise = new Promise<IDBDatabase | null>((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(IDB_STORE)) {
+          db.createObjectStore(IDB_STORE);
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => {
+        boundaryDbPromise = null;
+        resolve(null);
+      };
+      req.onblocked = () => {
+        boundaryDbPromise = null;
+        resolve(null);
+      };
+    } catch {
       boundaryDbPromise = null;
-      reject(req.error);
-    };
+      resolve(null);
+    }
   });
   return boundaryDbPromise;
 }
@@ -89,8 +98,13 @@ function saveEntryToIdb(key: string, geom: CityBoundaryGeometry): void {
   if (!dbp) return;
   void dbp
     .then((db) => {
-      const tx = db.transaction(IDB_STORE, 'readwrite');
-      tx.objectStore(IDB_STORE).put(geom, key);
+      if (!db) return;
+      try {
+        const tx = db.transaction(IDB_STORE, 'readwrite');
+        tx.objectStore(IDB_STORE).put(geom, key);
+      } catch {
+        // ignore quota/private-mode errors
+      }
     })
     .catch(() => {});
 }
@@ -104,25 +118,32 @@ function hydrateFromIdbOnce(): Promise<void> {
   }
   idbHydrationPromise = dbp
     .then(
-      (db) =>
-        new Promise<void>((resolve) => {
-          const tx = db.transaction(IDB_STORE, 'readonly');
-          const store = tx.objectStore(IDB_STORE);
-          const keysReq = store.getAllKeys();
-          const valsReq = store.getAll();
-          tx.oncomplete = () => {
-            const keys = keysReq.result || [];
-            const vals = valsReq.result || [];
-            for (let i = 0; i < keys.length; i++) {
-              const k = String(keys[i]);
-              if (!memoryCache.has(k) && isCityPolygonGeometry(vals[i])) {
-                memoryCache.set(k, vals[i]);
+      (db) => {
+        if (!db) return;
+        return new Promise<void>((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, 'readonly');
+            const store = tx.objectStore(IDB_STORE);
+            const keysReq = store.getAllKeys();
+            const valsReq = store.getAll();
+            tx.oncomplete = () => {
+              const keys = keysReq.result || [];
+              const vals = valsReq.result || [];
+              for (let i = 0; i < keys.length; i++) {
+                const k = String(keys[i]);
+                if (!memoryCache.has(k) && isCityPolygonGeometry(vals[i])) {
+                  memoryCache.set(k, vals[i]);
+                }
               }
-            }
+              resolve();
+            };
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+          } catch {
             resolve();
-          };
-          tx.onerror = () => resolve();
-        })
+          }
+        });
+      }
     )
     .catch(() => {});
   return idbHydrationPromise;
@@ -271,8 +292,13 @@ export function clearCityBoundaryCache(): void {
   if (dbp) {
     void dbp
       .then((db) => {
-        const tx = db.transaction(IDB_STORE, 'readwrite');
-        tx.objectStore(IDB_STORE).clear();
+        if (!db) return;
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).clear();
+        } catch {
+          // ignore
+        }
       })
       .catch(() => {});
   }
@@ -379,9 +405,12 @@ export async function fetchCityBoundary(
 
     // 2. Direct Nominatim reverse lookup: zoom=8 (city/prefecture), stepping up to zoom=6 if rural/town
     let bestGeom: CityBoundaryGeometry | null = null;
+    let hadTransportError = false;
     const rev8Url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${target.center.lat}&lon=${target.center.lng}&zoom=8&polygon_geojson=1&polygon_threshold=${POLYGON_THRESHOLD}&accept-language=zh-TW,zh,en`;
     const rev8Res = await politeBrowserFetch(rev8Url, fetchFn, isCustomFetch);
-    if (rev8Res) {
+    if (!rev8Res) {
+      hadTransportError = true;
+    } else {
       try {
         const d8 = (await rev8Res.json()) as NominatimItem;
         if (d8 && isCityPolygonGeometry(d8.geojson)) {
@@ -392,13 +421,15 @@ export async function fetchCityBoundary(
           }
         }
       } catch {
-        // ignore parse error
+        hadTransportError = true;
       }
     }
 
     const rev6Url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${target.center.lat}&lon=${target.center.lng}&zoom=6&polygon_geojson=1&polygon_threshold=${POLYGON_THRESHOLD}&accept-language=zh-TW,zh,en`;
     const rev6Res = await politeBrowserFetch(rev6Url, fetchFn, isCustomFetch);
-    if (rev6Res) {
+    if (!rev6Res) {
+      hadTransportError = true;
+    } else {
       try {
         const d6 = (await rev6Res.json()) as NominatimItem;
         if (d6 && isCityPolygonGeometry(d6.geojson)) {
@@ -407,7 +438,7 @@ export async function fetchCityBoundary(
           return pruned;
         }
       } catch {
-        // ignore parse error
+        hadTransportError = true;
       }
     }
 
@@ -425,7 +456,9 @@ export async function fetchCityBoundary(
           : '';
       const searchUrl = `https://nominatim.openstreetmap.org/search?format=json&polygon_geojson=1&polygon_threshold=${POLYGON_THRESHOLD}&limit=4&accept-language=zh-TW,zh,en${ccParam}&q=${encodeURIComponent(q)}`;
       const sRes = await politeBrowserFetch(searchUrl, fetchFn, isCustomFetch);
-      if (sRes) {
+      if (!sRes) {
+        hadTransportError = true;
+      } else {
         try {
           const items = (await sRes.json()) as NominatimItem[];
           const hit = Array.isArray(items)
@@ -437,13 +470,16 @@ export async function fetchCityBoundary(
             return pruned;
           }
         } catch {
-          // ignore
+          hadTransportError = true;
         }
       }
     }
 
-    negativeCache.set(target.key, Date.now());
-    persistNegativeCache();
+    // Only negative-cache confirmed HTTP 200 misses (never persist transient offline / 429 / 5xx errors)
+    if (!hadTransportError) {
+      negativeCache.set(target.key, Date.now());
+      persistNegativeCache();
+    }
     return null;
   })();
 

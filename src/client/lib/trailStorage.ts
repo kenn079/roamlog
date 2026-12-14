@@ -86,19 +86,28 @@ export async function saveTrails(newTrails: Trail[]): Promise<void> {
   memoryTrails = Array.from(byId.values());
 
   const db = await openDB();
+  let persistedToIdb = false;
   if (db) {
     if (toPersist.length > 0) {
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(DB_STORE, 'readwrite');
-        const store = tx.objectStore(DB_STORE);
-        for (const trail of toPersist) {
-          store.put(trail);
+      persistedToIdb = await new Promise<boolean>((resolve) => {
+        try {
+          const tx = db.transaction(DB_STORE, 'readwrite');
+          const store = tx.objectStore(DB_STORE);
+          for (const trail of toPersist) {
+            store.put(trail);
+          }
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+          tx.onabort = () => resolve(false);
+        } catch {
+          resolve(false);
         }
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
       });
+    } else {
+      persistedToIdb = true;
     }
-  } else if (typeof localStorage !== 'undefined') {
+  }
+  if (!persistedToIdb && typeof localStorage !== 'undefined') {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(memoryTrails));
     } catch (e) {
@@ -114,15 +123,20 @@ export async function loadTrails(): Promise<Trail[]> {
   const db = await openDB();
   if (db) {
     return new Promise((resolve) => {
-      const tx = db.transaction(DB_STORE, 'readonly');
-      const store = tx.objectStore(DB_STORE);
-      const req = store.getAll();
-      req.onsuccess = () => {
-        const result = (req.result || []) as Trail[];
-        memoryTrails = result;
-        resolve(result);
-      };
-      req.onerror = () => resolve(memoryTrails);
+      try {
+        const tx = db.transaction(DB_STORE, 'readonly');
+        const store = tx.objectStore(DB_STORE);
+        const req = store.getAll();
+        req.onsuccess = () => {
+          const result = (req.result || []) as Trail[];
+          memoryTrails = result;
+          resolve(result);
+        };
+        req.onerror = () => resolve(memoryTrails);
+        tx.onabort = () => resolve(memoryTrails);
+      } catch {
+        resolve(memoryTrails);
+      }
     });
   }
 
@@ -148,11 +162,16 @@ export async function deleteTrail(id: string): Promise<void> {
   const db = await openDB();
   if (db) {
     await new Promise<void>((resolve) => {
-      const tx = db.transaction(DB_STORE, 'readwrite');
-      const store = tx.objectStore(DB_STORE);
-      store.delete(id);
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      try {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        const store = tx.objectStore(DB_STORE);
+        store.delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
     });
   } else if (typeof localStorage !== 'undefined') {
     try {
@@ -170,11 +189,16 @@ export async function clearAllTrails(): Promise<void> {
   const db = await openDB();
   if (db) {
     await new Promise<void>((resolve) => {
-      const tx = db.transaction(DB_STORE, 'readwrite');
-      const store = tx.objectStore(DB_STORE);
-      store.clear();
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      try {
+        const tx = db.transaction(DB_STORE, 'readwrite');
+        const store = tx.objectStore(DB_STORE);
+        store.clear();
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => resolve();
+        tx.onabort = () => resolve();
+      } catch {
+        resolve();
+      }
     });
   } else if (typeof localStorage !== 'undefined') {
     try {

@@ -36,7 +36,10 @@ export async function extractPhotoMetadata(
   let dataUrl = '';
   try {
     dataUrl = await readDataUrlFn(file);
-  } catch {
+  } catch (err) {
+    if (err instanceof Error && err.message === 'HEIC_UNSUPPORTED') {
+      throw err;
+    }
     dataUrl = '';
   }
 

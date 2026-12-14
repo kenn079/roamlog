@@ -42,6 +42,7 @@ import {
 import { PolaroidGalleryView } from '../../src/client/components/PolaroidGalleryView';
 import { StampCabinetModal } from '../../src/client/components/StampCabinetModal';
 import * as badgesMod from '../../src/client/lib/badges';
+import { extractPhotoMetadata } from '../../src/client/lib/exif';
 import type { BackupPayload, Footprint } from '../../src/shared/types';
 
 function makeFp(id: string, overrides: Partial<Footprint> = {}): Footprint {
@@ -164,5 +165,57 @@ describe('Phase 3 Health Check: Scale, Incremental Sync & Performance', () => {
     rerender(<StampCabinetModal isOpen={true} onClose={vi.fn()} footprints={fps} trails={[]} />);
     expect(evalSpy).toHaveBeenCalledTimes(1);
     evalSpy.mockRestore();
+  });
+
+  it('does not double-count a single island when both name and coordinates match, does not negative-cache transport errors, and propagates HEIC_UNSUPPORTED from extractPhotoMetadata', async () => {
+    // 1. Single Penghu visit with both name AND Penghu coordinates must count as 1 island, not 2
+    const penghuFp = makeFp('fp-penghu', {
+      title: '澎湖花火節',
+      cityName: '澎湖縣',
+      coordinates: { lat: 23.57, lng: 119.57 },
+    });
+    const badges = badgesMod.evaluateBadges([penghuFp], [], []);
+    const islandHopper = badges.find((b) => b.badgeId === 'b-island-hopper')!;
+    expect(islandHopper.unlocked).toBe(false);
+    expect(islandHopper.progress).toBeCloseTo(0.5);
+
+    // 2. Transient HTTP 429 / network failure MUST NOT be negative-cached
+    const flakyFetch = vi
+      .fn()
+      .mockResolvedValueOnce({ ok: false, status: 429 })
+      .mockResolvedValueOnce({ ok: false, status: 429 })
+      .mockResolvedValueOnce({ ok: false, status: 429 })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          addresstype: 'city',
+          geojson: {
+            type: 'Polygon',
+            coordinates: [[[121.4, 24.9], [121.6, 24.9], [121.6, 25.1], [121.4, 25.1], [121.4, 24.9]]],
+          },
+        }),
+      });
+    const target = {
+      key: getCityBoundaryKey('暫時失敗城市', 'TW'),
+      name: '暫時失敗城市',
+      countryCode: 'TW',
+      center: { lat: 25.0, lng: 121.5 },
+    };
+    expect(await fetchCityBoundary(target, flakyFetch as unknown as typeof fetch)).toBeNull();
+    const recovered = await fetchCityBoundary(target, flakyFetch as unknown as typeof fetch);
+    expect(recovered?.type).toBe('Polygon');
+
+    // 3. HEIC_UNSUPPORTED propagates out of extractPhotoMetadata for RetroImportModal warning
+    const fakeHeic = new File(['bad'], 'IMG_001.heic', { type: 'image/heic' });
+    await expect(
+      extractPhotoMetadata(
+        fakeHeic,
+        'IMG_001.heic',
+        async () => null,
+        async () => {
+          throw new Error('HEIC_UNSUPPORTED');
+        }
+      )
+    ).rejects.toThrow('HEIC_UNSUPPORTED');
   });
 });

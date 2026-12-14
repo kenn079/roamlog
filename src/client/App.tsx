@@ -121,9 +121,11 @@ export function App(): React.ReactElement {
 
   useEffect(() => {
     let cancelled = false;
-    loadTrails().then((t) => {
-      if (!cancelled) setTrails(t);
-    });
+    loadTrails()
+      .then((t) => {
+        if (!cancelled) setTrails(t);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
@@ -259,6 +261,9 @@ export function App(): React.ReactElement {
     loadAll(filter);
   }, [filter.year, filter.countryCode, filter.companionId, filter.tripId]);
 
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+
   const syncInFlightRef = useRef(false);
   const syncQueuedUidRef = useRef<string | null>(null);
   const lastLocalUploadAtRef = useRef(0);
@@ -328,7 +333,7 @@ export function App(): React.ReactElement {
           }
           const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
           setTrails(updatedTrails);
-          await loadAll(filter);
+          await loadAll(filterRef.current);
         } else if (storedTrails.some((t) => deletedSet.has(t.id))) {
           const updatedTrails = await syncTrailsWithRemote(merged.trails || [], deletedSet);
           setTrails(updatedTrails);
@@ -367,7 +372,7 @@ export function App(): React.ReactElement {
         }
       }
     },
-    [firebaseUser, filter]
+    [firebaseUser?.uid]
   );
 
   // Check redirect result on load (for mobile logins)

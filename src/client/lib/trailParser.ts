@@ -175,11 +175,14 @@ export function detectFileFormat(
 ): 'google-records' | 'google-semantic' | 'google-on-device' | 'geojson' | 'gpx' | 'kml' | 'unknown' {
   if (typeof content === 'string') {
     const trimmed = content.trim();
-    if (trimmed.startsWith('<') && (trimmed.includes('<gpx') || trimmed.includes('<trk'))) {
-      return 'gpx';
-    }
-    if (trimmed.startsWith('<') && (trimmed.includes('<kml') || trimmed.includes('<Placemark'))) {
-      return 'kml';
+    if (trimmed.startsWith('<')) {
+      const lower = trimmed.toLowerCase();
+      if (lower.includes('<kml') || lower.includes('<placemark')) {
+        return 'kml';
+      }
+      if (lower.includes('<gpx') || lower.includes('<trk')) {
+        return 'gpx';
+      }
     }
     try {
       const parsed = JSON.parse(trimmed);
@@ -723,12 +726,13 @@ export function parseGPXString(gpxText: string, defaultTitle = 'GPX Trail'): Tra
   };
 
   // Parse per-<trk> and per-<trkseg> so disconnected segments don't create false jump lines
-  const trkBlocks = gpxText.match(/<trk\b[^>]*>[\s\S]*?<\/trk>/gi);
+  const trkBlocks = gpxText.match(/<trk\b[^/>]*>[\s\S]*?<\/trk>/gi);
   if (trkBlocks && trkBlocks.length > 0) {
     for (const trk of trkBlocks) {
-      const nameMatch = trk.match(/<name>([\s\S]*?)<\/name>/i);
+      const header = trk.split(/<trkseg\b|<trkpt\b/i)[0] || trk;
+      const nameMatch = header.match(/<name>([\s\S]*?)<\/name>/i);
       const trackName = nameMatch ? nameMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : defaultTitle;
-      const segBlocks = trk.match(/<trkseg\b[^>]*>[\s\S]*?<\/trkseg>/gi);
+      const segBlocks = trk.match(/<trkseg\b[^/>]*>[\s\S]*?<\/trkseg>/gi);
       if (segBlocks && segBlocks.length > 0) {
         segBlocks.forEach((seg, idx) => {
           const pts = extractGpxPointsFromBlock(seg, 'trkpt');
@@ -742,10 +746,11 @@ export function parseGPXString(gpxText: string, defaultTitle = 'GPX Trail'): Tra
   }
 
   // Also parse <rte> routes if present
-  const rteBlocks = gpxText.match(/<rte\b[^>]*>[\s\S]*?<\/rte>/gi);
+  const rteBlocks = gpxText.match(/<rte\b[^/>]*>[\s\S]*?<\/rte>/gi);
   if (rteBlocks && rteBlocks.length > 0) {
     for (const rte of rteBlocks) {
-      const nameMatch = rte.match(/<name>([\s\S]*?)<\/name>/i);
+      const header = rte.split(/<rtept\b/i)[0] || rte;
+      const nameMatch = header.match(/<name>([\s\S]*?)<\/name>/i);
       const rteName = nameMatch ? nameMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() : defaultTitle;
       pushPoints(rteName, extractGpxPointsFromBlock(rte, 'rtept'));
     }
@@ -788,7 +793,7 @@ export function parseKMLString(kmlText: string, defaultTitle = 'KML Trail'): Tra
     return points;
   };
 
-  const placemarkBlocks = kmlText.match(/<Placemark\b[^>]*>[\s\S]*?<\/Placemark>/gi);
+  const placemarkBlocks = kmlText.match(/<Placemark\b[^/>]*>[\s\S]*?<\/Placemark>/gi);
   const blocks = placemarkBlocks && placemarkBlocks.length > 0 ? placemarkBlocks : [kmlText];
 
   for (const block of blocks) {
@@ -797,7 +802,7 @@ export function parseKMLString(kmlText: string, defaultTitle = 'KML Trail'): Tra
       ? nameMatch[1].replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim() || defaultTitle
       : defaultTitle;
 
-    const lineRegex = /<LineString\b[^>]*>[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>[\s\S]*?<\/LineString>/gi;
+    const lineRegex = /<LineString\b[^/>]*>[\s\S]*?<coordinates>([\s\S]*?)<\/coordinates>[\s\S]*?<\/LineString>/gi;
     let lineMatch: RegExpExecArray | null;
     let segIdx = 0;
     while ((lineMatch = lineRegex.exec(block)) !== null) {

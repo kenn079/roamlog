@@ -305,6 +305,8 @@ export function CheckInModal({
         onCreated(fp);
       }
       onClose();
+    } catch {
+      setStatusError('儲存踩點失敗，請稍後再試。');
     } finally {
       setSaving(false);
     }
@@ -642,10 +644,10 @@ export function CheckInModal({
             </button>
             <button
               type="submit"
-              disabled={saving}
+              disabled={saving || uploadingPhotos}
               className="btn-cta-gradient px-6 py-2 text-sm rounded-full font-bold"
             >
-              {saving ? '儲存中...' : '儲存踩點'}
+              {saving ? '儲存中...' : uploadingPhotos ? '照片處理中...' : '儲存踩點'}
             </button>
           </div>
         </form>

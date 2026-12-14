@@ -543,7 +543,7 @@ export function PolaroidBackFace({
 
   function handleBackTouchEnd(e: React.TouchEvent<HTMLDivElement>) {
     if (!isVisible || markerActive || isRecording) return;
-    if ((e.target as HTMLElement | null)?.closest('button')) return;
+    if ((e.target as HTMLElement | null)?.closest('button, [data-testid="ambient-audio-badge"]')) return;
     const touch = e.changedTouches[0];
     if (!touch) return;
     const now = Date.now();

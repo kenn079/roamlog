@@ -416,9 +416,26 @@ async function fitTripForFirestore(trip: Trip): Promise<Trip> {
   return { ...clean, coverPhoto: null };
 }
 
+function canonicalizeForSignature(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((item) => canonicalizeForSignature(item));
+  }
+  if (value !== null && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[k];
+      if (v !== undefined) {
+        out[k] = canonicalizeForSignature(v);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 function stableDocSignature(value: unknown): string {
   try {
-    return JSON.stringify(stripUndefined(value));
+    return JSON.stringify(canonicalizeForSignature(value));
   } catch {
     return '';
   }
@@ -470,7 +487,7 @@ export async function uploadToFirebase(
   let totalChangedDocs = 0;
 
   async function addBatchOp(ref: any, data: any) {
-    currentBatch.set(ref, stripUndefined(data), { merge: true });
+    currentBatch.set(ref, stripUndefined(data));
     opCount++;
     totalChangedDocs++;
     if (opCount >= 400) {
@@ -510,6 +527,9 @@ export async function uploadToFirebase(
     }
     const ref = doc(db, 'users', uid, 'trips', t.id);
     const safeTrip = await fitTripForFirestore(t);
+    if (previousRemote && remoteTripSig.get(t.id) === stableDocSignature(safeTrip)) {
+      continue;
+    }
     await addBatchOp(ref, safeTrip);
   }
 

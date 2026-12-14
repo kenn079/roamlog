@@ -1,11 +1,27 @@
 // Lightweight PWA App-Shell Service Worker for RoamLog
-// Caches static same-origin shell assets for offline startup while strictly bypassing API, sync, and external map tiles.
-const CACHE_NAME = 'roamlog-shell-v1';
+// - Network-first for HTML, manifest, and unhashed bundles (app.js / index.css) to prevent version-skew crashes on redeploy
+// - Cache-first only for content-hashed vendor chunks and static image/icon assets
+// - Strictly bypasses /api, /uploads, and cross-origin Firebase/Nominatim/map tile traffic
+const CACHE_NAME = 'roamlog-shell-v2';
+
+function isImmutableAsset(pathname) {
+  return (
+    /\/vendor-[a-z0-9]+-[A-Za-z0-9_-]+\.js$/i.test(pathname) ||
+    /\.(?:png|jpg|jpeg|webp|gif|svg|ico|woff2?)$/i.test(pathname)
+  );
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(['./', './index.html', './manifest.json'])).catch(() => {})
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.all(
+          ['./', './index.html'].map((url) => cache.add(url).catch(() => {}))
+        )
+      )
+      .catch(() => {})
   );
 });
 
@@ -23,37 +39,48 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
 
   const url = new URL(req.url);
-  // Only cache same-origin static assets; never intercept /api, /uploads, or cross-origin Firebase/tile calls
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/uploads/')) return;
 
-  if (req.mode === 'navigate') {
+  // Content-hashed immutable vendor chunks & icons: cache-first, fallback to network, never resolve undefined
+  if (isImmutableAsset(url.pathname)) {
     event.respondWith(
-      fetch(req)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
-          }
-          return res;
-        })
-        .catch(() => caches.match(req).then((hit) => hit || caches.match('./index.html')))
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req)
+          .then((res) => {
+            if (res && res.ok && res.type === 'basic') {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+            }
+            return res;
+          })
+          .catch(() => new Response('', { status: 503, statusText: 'Offline' }));
+      })
     );
     return;
   }
 
+  // Navigation, HTML, manifest, and unhashed app.js / index.css: network-first so redeploys never serve mismatched chunks
   event.respondWith(
-    caches.match(req).then((cached) => {
-      const networkFetch = fetch(req)
-        .then((res) => {
-          if (res && res.ok && res.type === 'basic') {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(req).then((hit) => {
+          if (hit) return hit;
+          if (req.mode === 'navigate') {
+            return caches.match('./index.html').then(
+              (indexHit) => indexHit || new Response('Offline', { status: 503, statusText: 'Offline' })
+            );
           }
-          return res;
+          return new Response('', { status: 503, statusText: 'Offline' });
         })
-        .catch(() => cached);
-      return cached || networkFetch;
-    })
+      )
   );
 });
